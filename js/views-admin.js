@@ -1,11 +1,11 @@
 /* Laporan, generator dokumen, dan pengaturan. */
 
-import * as store from './store.js?v=1.0.0';
-import { SUBJECT, ELEMENTS, CP, DIMENSI, allTP, distribution, RUBRIK_LEVELS, ASESMEN, TOPIK_CONTOH } from './curriculum.js?v=1.0.0';
+import * as store from './store.js?v=1.0.2';
+import { SUBJECT, ELEMENTS, CP, DIMENSI, allTP, distribution, RUBRIK_LEVELS, ASESMEN, TOPIK_CONTOH } from './curriculum.js?v=1.0.2';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, todayISO, exportCSV, exportJSON,
-  printHTML, kopSurat, nfmt, parseNum, clamp, escapeHTML, downloadFile, pct,
-} from './ui.js?v=1.0.0';
+  printHTML, documentHTML, download, kopSurat, nfmt, parseNum, clamp, escapeHTML, downloadFile, pct,
+} from './ui.js?v=1.0.2';
 
 const subj = SUBJECT.name;
 
@@ -102,7 +102,8 @@ export function renderLaporan({ rerender }) {
           onclick: async () => {
             try {
               const file = await downloadFile(null, '.json');
-              const parsed = JSON.parse(file.text);
+              const parsed = JSON.parse(String(file.text).replace(/^\uFEFF/, ''));
+              store.validateBackup(parsed); // tolak berkas rusak sebelum meminta konfirmasi
               const yes = await confirmDialog('Pulihkan data?', 'Seluruh data saat ini akan diganti dengan isi berkas cadangan.', 'Pulihkan', true);
               if (!yes) return;
               store.replaceState(parsed);
@@ -209,9 +210,8 @@ export function renderDokumen({ rerender }) {
           h('button', {
             class: 'btn', type: 'button',
             onclick: () => {
-              const blob = new Blob(['\uFEFF' + preview.innerHTML], { type: 'text/html;charset=utf-8' });
-              const a = h('a', { href: URL.createObjectURL(blob), download: `${doc.id}-${SUBJECT.short}.doc` });
-              document.body.appendChild(a); a.click(); a.remove();
+              // Berkas .doc berisi HTML lengkap + gaya cetak agar rapi saat dibuka di Word.
+              download(`${doc.id}-${SUBJECT.short}.doc`, documentHTML(doc.title, preview.innerHTML), 'application/msword');
               toast('Berkas dokumen diunduh (dapat dibuka di Word).', 'ok');
             },
           }, icon('download'), 'Unduh .doc'))),
@@ -466,7 +466,8 @@ export function renderSetting({ rerender }) {
         class: 'btn ghost', type: 'button', onclick: async () => {
           try {
             const file = await downloadFile(null, '.json');
-            const parsed = JSON.parse(file.text);
+            const parsed = JSON.parse(String(file.text).replace(/^\uFEFF/, ''));
+            store.validateBackup(parsed); // tolak berkas rusak sebelum meminta konfirmasi
             const yes = await confirmDialog('Pulihkan data?', 'Data saat ini akan diganti seluruhnya.', 'Pulihkan', true);
             if (!yes) return;
             store.replaceState(parsed); toast('Data dipulihkan.', 'ok'); rerender();

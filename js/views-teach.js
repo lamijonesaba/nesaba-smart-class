@@ -1,11 +1,11 @@
 /* Tampilan guru: dashboard, jadwal, absensi, nilai, jurnal. */
 
-import * as store from './store.js?v=1.0.0';
-import { SUBJECT } from './curriculum.js?v=1.0.0';
+import * as store from './store.js?v=1.0.2';
+import { SUBJECT } from './curriculum.js?v=1.0.2';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, fmtDateTime, todayISO, DAYS,
   exportCSV, printHTML, kopSurat, nfmt, clamp, uid, parseNum, pct,
-} from './ui.js?v=1.0.0';
+} from './ui.js?v=1.0.2';
 
 const subj = SUBJECT.name;
 
@@ -356,9 +356,16 @@ export function renderNilai({ rerender }) {
       type: 'number', min: '0', max: '100', step: '1', inputmode: 'numeric',
       value: grades[st.nis]?.[field] ?? '',
       onchange: (e) => {
-        const val = clamp(parseNum(e.target.value, 0), 0, 100);
-        e.target.value = val;
-        store.setGrade(state.classId, state.subject, st.nis, field, val);
+        const raw = String(e.target.value).trim();
+        if (raw === '') {
+          // Mengosongkan kolom berarti "belum dinilai", bukan nol.
+          store.setGrade(state.classId, state.subject, st.nis, field, '');
+          e.target.value = '';
+        } else {
+          const val = clamp(parseNum(raw, 0), 0, 100);
+          e.target.value = val;
+          store.setGrade(state.classId, state.subject, st.nis, field, val);
+        }
         dirty = true;
         store.save();
         refreshRow(st.nis);

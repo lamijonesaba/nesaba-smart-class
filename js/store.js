@@ -2,11 +2,11 @@
    Tidak ada server: seluruh data tinggal di browser (localStorage) dan dapat
    diekspor/diimpor sebagai berkas JSON. */
 
-import { SUBJECT } from './curriculum.js?v=1.0.0';
+import { SUBJECT } from './curriculum.js?v=1.0.2';
 
 export const APP = {
   name: 'Nesaba Smart Class',
-  version: '1.0.0',
+  version: '1.0.2',
   build: '2026.12',
   storageKey: 'nesaba.state.v1',
   sessionKey: 'nesaba.session.v1',
@@ -261,6 +261,8 @@ function seedState() {
       answers,
       score,
       maxScore: 100,
+      rawScore: Math.round(total * 10) / 10,
+      totalPoints: max,
       graded,
       violations: spec.violations,
       status: 'graded',
@@ -365,14 +367,46 @@ export function save() {
 export function resetAll() {
   state = seedState();
   save();
+  try { localStorage.removeItem(ATTEMPTS_KEY); } catch { /* abaikan */ }
   return state;
 }
 
+export function validateBackup(next) {
+  if (!next || typeof next !== 'object') throw new Error('Berkas cadangan tidak berisi data yang dikenali.');
+  if (next.schema !== 1) throw new Error('Versi berkas cadangan tidak didukung oleh aplikasi ini.');
+  if (!next.school || typeof next.school !== 'object' || !Array.isArray(next.classes)) {
+    throw new Error('Berkas cadangan tidak memuat data sekolah dan kelas.');
+  }
+  if (!next.classes.every((c) => c && typeof c === 'object' && Array.isArray(c.students))) {
+    throw new Error('Struktur kelas pada berkas cadangan tidak valid.');
+  }
+  return true;
+}
+
 export function replaceState(next) {
-  if (!next || !next.school || !Array.isArray(next.classes)) throw new Error('Struktur berkas cadangan tidak dikenali.');
-  if (next.schema !== 1) throw new Error('Versi berkas cadangan tidak didukung.');
-  state = next;
+  validateBackup(next);
+  // Lengkapi bagian yang mungkin tidak ada pada cadangan versi lama,
+  // supaya aplikasi tidak rusak setelah pemulihan.
+  const fallback = seedState();
+  state = {
+    ...fallback,
+    ...next,
+    meta: { ...fallback.meta, ...(next.meta || {}), demo: false },
+    settings: { ...fallback.settings, ...(next.settings || {}), weights: { ...fallback.settings.weights, ...((next.settings || {}).weights || {}) } },
+    auth: { ...fallback.auth, ...(next.auth || {}) },
+    teacher: { ...fallback.teacher, ...(next.teacher || {}) },
+    school: { ...fallback.school, ...(next.school || {}) },
+    schedule: Array.isArray(next.schedule) ? next.schedule : [],
+    journal: Array.isArray(next.journal) ? next.journal : [],
+    exams: Array.isArray(next.exams) ? next.exams : [],
+    submissions: Array.isArray(next.submissions) ? next.submissions : [],
+    attendance: next.attendance && typeof next.attendance === 'object' ? next.attendance : {},
+    grades: next.grades && typeof next.grades === 'object' ? next.grades : {},
+    activity: Array.isArray(next.activity) ? next.activity : [],
+  };
+  state.schema = 1;
   save();
+  try { localStorage.removeItem(ATTEMPTS_KEY); } catch { /* abaikan */ }
   return state;
 }
 
@@ -605,16 +639,19 @@ export function scoreQuestion(q, ans) {
 }
 
 export function gradeExam(exam, answers, manual = {}) {
-  let score = 0, max = 0;
+  let raw = 0, max = 0;
   const perQ = {};
   for (const q of exam.questions) {
     max += Number(q.points) || 0;
     const ans = q.type === 'essay' ? { score: manual[q.id] ?? 0, text: answers[q.id] || '' } : answers[q.id];
     const got = q.type === 'essay' ? (manual[q.id] || 0) : scoreQuestion(q, ans);
-    perQ[q.id] = got;
-    score += got;
+    perQ[q.id] = Math.round(got * 10) / 10;
+    raw += got;
   }
-  return { score: Math.round(score * 10) / 10, max, perQ };
+  // Nilai selalu dinormalkan ke skala 0-100 agar sebanding dengan KKM,
+  // berapa pun total poin butir soalnya.
+  const score = max ? Math.round((raw / max) * 1000) / 10 : 0;
+  return { score, raw: Math.round(raw * 10) / 10, max, perQ };
 }
 
 export function submitExam({ exam, student, answers, startedAt, violations = 0, auto = false }) {
@@ -628,7 +665,9 @@ export function submitExam({ exam, student, answers, startedAt, violations = 0, 
     classId: student.classId,
     answers,
     score: graded.score,
-    maxScore: graded.max,
+    maxScore: 100,
+    rawScore: graded.raw,
+    totalPoints: graded.max,
     graded: graded.perQ,
     violations,
     status: 'submitted',

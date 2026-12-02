@@ -1,7 +1,7 @@
 /* Halaman masuk: guru, murid, dan kepala sekolah. */
 
-import * as store from './store.js?v=1.0.0';
-import { h, icon, toast } from './ui.js?v=1.0.0';
+import * as store from './store.js?v=1.0.2';
+import { h, icon, toast } from './ui.js?v=1.0.2';
 
 const TABS = [
   { id: 'guru', label: 'Guru', icon: 'book' },

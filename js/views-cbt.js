@@ -1,11 +1,11 @@
 /* CBT: pengelolaan ujian oleh guru, runtime ujian murid, portal murid, monitoring kepsek. */
 
-import * as store from './store.js?v=1.0.0';
-import { SUBJECT } from './curriculum.js?v=1.0.0';
+import * as store from './store.js?v=1.0.2';
+import { SUBJECT } from './curriculum.js?v=1.0.2';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, fmtDateTime, todayISO, DAYS,
   exportCSV, printHTML, kopSurat, nfmt, uid, clamp, parseNum, pct, escapeHTML,
-} from './ui.js?v=1.0.0';
+} from './ui.js?v=1.0.2';
 
 const subj = SUBJECT.name;
 const TYPE_LABEL = { pg: 'PG biasa', pgk: 'PG kompleks', match: 'Jodohkan', tf: 'Benar/Salah', essay: 'Esai' };
@@ -308,7 +308,7 @@ export function renderUjian(ctx) {
       exams.map((e) => h('option', { value: e.id, selected: state.examId === e.id }, e.title)));
     const exam = store.examById(state.examId) || exams[0];
     const subs = store.submissionsFor(exam.id);
-    const attempts = store.attemptsAll().filter((a) => a.examId === exam.id && a.status !== 'submitted');
+    const attempts = store.attemptsAll().filter((a) => a.examId === exam.id && a.status !== 'submitted' && !subs.some((x) => x.nis === a.nis));
     const rows = [
       ...attempts.map((a) => ({ type: 'live', a })),
       ...subs.map((s) => ({ type: 'sub', s })),
@@ -550,7 +550,10 @@ export function renderExam({ examId, session, navigate }) {
       h('a', { class: 'btn primary', href: '#/hasil/' + prevSub.id }, 'Lihat hasil'));
   }
 
-  const existingAttempt = store.attemptGet(exam.id, session.nis);
+  let existingAttempt = store.attemptGet(exam.id, session.nis);
+  // Sisa attempt yang tersimpan saat menutup tab setelah submit tidak boleh
+  // membuat murid tampak "sedang mengerjakan" di monitoring guru.
+  if (prevSub && existingAttempt) { store.attemptClear(exam.id, session.nis); existingAttempt = null; }
   if (existingAttempt?.status === 'stopped') {
     return centeredCard('Pengerjaan dihentikan', existingAttempt.message || 'Guru menghentikan pengerjaan ujian Anda.',
       h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali ke portal'));
@@ -558,13 +561,20 @@ export function renderExam({ examId, session, navigate }) {
 
   /* --- layar kunci --- */
   const lockHost = h('div', { class: 'lock-screen' });
+  const TOKEN_KEY = 'nsb.tok.' + exam.id;
+  const tokenOk = () => sessionStorage.getItem(TOKEN_KEY) === String(exam.token);
   let started = false;
 
   function lockScreen() {
+    const needToken = !tokenOk();
     lockHost.replaceChildren(h('div', { class: 'lock-card' },
       h('div', { class: 'row', style: 'gap:10px;align-items:center;margin-bottom:8px' },
         icon('lock'), h('h1', { style: 'margin:0;font-size:1.3rem' }, 'Sebelum mulai')),
       h('p', { class: 'muted' }, `${exam.title} · ${exam.duration} menit · ${exam.questions.length} soal · KKM ${exam.kkm}`),
+      needToken ? h('div', { class: 'field', style: 'margin-bottom:6px' },
+        h('label', { for: 'exam-token' }, 'Token ujian'),
+        h('input', { id: 'exam-token', class: 'mono', placeholder: 'Masukkan token dari guru', style: 'text-transform:uppercase' }),
+        h('div', { class: 'hint' }, 'Token diberikan guru saat ujian dimulai.')) : null,
       h('ul', { class: 'rule-list' },
         rule('Kerjakan sendiri. Aplikasi mencatat perpindahan tab dan kehilangan fokus.'),
         rule('Jawaban tersimpan otomatis setiap kali diubah.'),
@@ -578,6 +588,13 @@ export function renderExam({ examId, session, navigate }) {
 
   async function startExam() {
     if (started) return;
+    if (!tokenOk()) {
+      const input = lockHost.querySelector('#exam-token');
+      const value = String(input?.value || '').trim().toUpperCase();
+      if (!value) { toast('Token ujian belum diisi.', 'warn'); input?.focus(); return; }
+      if (value !== String(exam.token)) { toast('Token ujian tidak sesuai.', 'bad'); input?.focus(); return; }
+      sessionStorage.setItem(TOKEN_KEY, value);
+    }
     try {
       if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
     } catch { toast('Layar penuh tidak tersedia; ujian tetap berjalan.', 'warn'); }
@@ -592,7 +609,18 @@ export function renderExam({ examId, session, navigate }) {
       startedAt: new Date().toISOString(), status: 'running', shuffles: {},
     };
     attempt.status = 'running';
+    if (!Array.isArray(attempt.order) || attempt.order.length !== exam.questions.length) {
+      const order = exam.questions.map((_, i) => i);
+      if (exam.shuffle) {
+        for (let i = order.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [order[i], order[j]] = [order[j], order[i]];
+        }
+      }
+      attempt.order = order;
+    }
     store.attemptSave(attempt);
+    const qAt = (i) => exam.questions[attempt.order[i]];
 
     const totalMs = exam.duration * 60000;
     const endAt = new Date(attempt.startedAt).getTime() + totalMs;
@@ -635,7 +663,7 @@ export function renderExam({ examId, session, navigate }) {
     }
 
     function renderQ() {
-      const q = exam.questions[current];
+      const q = qAt(current);
       const host = shell.querySelector('#qhost');
       const wrap = h('div', { class: 'q-card' });
       wrap.append(
@@ -735,7 +763,7 @@ export function renderExam({ examId, session, navigate }) {
     }
 
     function toggleFlag() {
-      const q = exam.questions[current];
+      const q = qAt(current);
       attempt.flags = attempt.flags || {};
       attempt.flags[q.id] = !attempt.flags[q.id];
       store.attemptSave({ ...attempt, current });
@@ -753,11 +781,12 @@ export function renderExam({ examId, session, navigate }) {
     }
 
     function paintPalette() {
-      const grid = h('div', { class: 'palette-grid' }, exam.questions.map((q, i) => {
-        const st = answered(q) ? 'answered' : 'empty';
-        const flagged = attempt.flags?.[q.id] ? 'flag' : st;
+      const grid = h('div', { class: 'palette-grid' }, exam.questions.map((_, i) => {
+        const q = qAt(i);
+        const state = attempt.flags?.[q.id] ? 'flag' : answered(q) ? 'answered' : 'empty';
         return h('button', {
-          class: 'pal-btn', type: 'button', 'data-state': flagged + (i === current ? ' current' : ''),
+          class: 'pal-btn' + (i === current ? ' current' : ''), type: 'button', 'data-state': state,
+          'aria-current': i === current ? 'true' : null,
           onclick: () => go(i),
         }, i + 1);
       }));
@@ -821,10 +850,13 @@ export function renderExam({ examId, session, navigate }) {
       }
     }
 
+    const saveOnExit = () => { if (!submitted) store.attemptSave({ ...attempt, current }); };
+
     function cleanup() {
       clearInterval(timerId);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('beforeunload', saveOnExit);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     }
 
@@ -852,6 +884,7 @@ export function renderExam({ examId, session, navigate }) {
       submitted = true;
       const sub = store.submitExam({ exam, student: { ...student, classId: session.classId }, answers: attempt.answers, startedAt: attempt.startedAt, violations: attempt.violations || 0, auto });
       store.attemptClear(exam.id, session.nis);
+      sessionStorage.removeItem(TOKEN_KEY);
       cleanup();
       navigate('#/hasil/' + sub.id);
     }
@@ -859,13 +892,24 @@ export function renderExam({ examId, session, navigate }) {
     renderQ();
     paintPalette();
     tick();
-    window.addEventListener('beforeunload', () => store.attemptSave({ ...attempt, current }));
+    window.addEventListener('beforeunload', saveOnExit);
     show(shell);
   }
 
   function show(node) {
     lockHost.replaceWith(node);
     document.getElementById('app').replaceChildren(node);
+  }
+
+  // Jika ada pengerjaan yang belum selesai (mis. tab tertutup lalu dibuka lagi),
+  // lanjutkan otomatis: attempt yang tersimpan membuktikan token sudah dimasukkan.
+  if (existingAttempt?.status === 'running') {
+    started = true;
+    // Router masih akan memasang node ini; jalankan runtime setelah pemasangan
+    // selesai agar konten ujian tidak tertimpa kembali.
+    lockHost.replaceChildren(centeredCard('Melanjutkan pengerjaan…', 'Sisa waktu berjalan sejak Anda mulai.', null));
+    setTimeout(() => startRuntime(), 0);
+    return lockHost;
   }
 
   lockScreen();
@@ -887,10 +931,8 @@ function centeredCard(title, text, action) {
 /* ------------------------------------------------------------- hasil */
 export function renderHasil({ subId, session }) {
   const s = store.get();
-  const sub = s.submissions.find((x) => x.id === subId)
-    || s.submissions.find((x) => x.nis === session?.nis)
-    || null;
-  if (!sub) return centeredCard('Belum ada hasil', 'Kerjakan ujian terlebih dahulu.', h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali'));
+  const sub = s.submissions.find((x) => x.id === subId) || null;
+  if (!sub) return centeredCard('Hasil tidak ditemukan', 'Tautan hasil tidak valid atau sudah dihapus.', h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali ke portal'));
 
   const exam = store.examById(sub.examId);
   if (!exam) return centeredCard('Ujian tidak ditemukan', 'Data ujian sudah dihapus.', h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali'));
@@ -1003,7 +1045,9 @@ export function renderPortalSiswa({ navigate, session }) {
         h('button', {
           class: 'btn small primary', type: 'button',
           onclick: () => {
-            if (token.value.trim().toUpperCase() !== e.token) { toast('Token ujian tidak sesuai.', 'bad'); return; }
+            const val = token.value.trim().toUpperCase();
+            if (val !== e.token) { toast('Token ujian tidak sesuai.', 'bad'); return; }
+            sessionStorage.setItem('nsb.tok.' + e.id, val);
             navigate('#/ujian/' + e.id);
           },
         }, 'Mulai'));

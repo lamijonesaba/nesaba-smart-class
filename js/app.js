@@ -1,11 +1,11 @@
 /* Kerangka aplikasi: shell, navigasi, sesi, tema, dan router hash. */
 
-import * as store from './store.js?v=1.0.0';
-import { h, icon, toast, initials, confirmDialog, clear } from './ui.js?v=1.0.0';
-import { renderLogin } from './views-auth.js?v=1.0.0';
-import { renderDashboard, renderJadwal, renderAbsensi, renderNilai, renderJurnal } from './views-teach.js?v=1.0.0';
-import { renderUjian, renderExam, renderHasil, renderPortalSiswa, renderKepsek } from './views-cbt.js?v=1.0.0';
-import { renderLaporan, renderDokumen, renderSetting } from './views-admin.js?v=1.0.0';
+import * as store from './store.js?v=1.0.2';
+import { h, icon, toast, initials, confirmDialog, clear } from './ui.js?v=1.0.2';
+import { renderLogin } from './views-auth.js?v=1.0.2';
+import { renderDashboard, renderJadwal, renderAbsensi, renderNilai, renderJurnal } from './views-teach.js?v=1.0.2';
+import { renderUjian, renderExam, renderHasil, renderPortalSiswa, renderKepsek } from './views-cbt.js?v=1.0.2';
+import { renderLaporan, renderDokumen, renderSetting } from './views-admin.js?v=1.0.2';
 
 const app = document.getElementById('app');
 const boot = document.getElementById('boot');

@@ -167,7 +167,9 @@ export const parseNum = (v, fallback = null) => { const n = Number(String(v).rep
 
 /* ------------------------------- export ----------------------------- */
 export function download(filename, content, mime = 'text/plain;charset=utf-8') {
-  const blob = content instanceof Blob ? content : new Blob(['\uFEFF' + content], { type: mime });
+  // BOM hanya diperlukan Excel saat membuka CSV; pada JSON justru merusak parse.
+  const prefix = mime.startsWith('text/csv') ? '\uFEFF' : '';
+  const blob = content instanceof Blob ? content : new Blob([prefix + content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: filename });
   document.body.appendChild(a); a.click(); a.remove();
@@ -221,6 +223,11 @@ const PRINT_CSS = `
   p { margin: 0 0 8px; }
 `;
 
+/** Bungkus isi dokumen menjadi HTML utuh (dipakai cetak dan unduhan .doc). */
+export function documentHTML(title, bodyHTML) {
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>${PRINT_CSS}</style></head><body>${bodyHTML}</body></html>`;
+}
+
 export function printHTML(title, bodyHTML) {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
@@ -228,7 +235,7 @@ export function printHTML(title, bodyHTML) {
   document.body.appendChild(frame);
   const doc = frame.contentDocument;
   doc.open();
-  doc.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>${PRINT_CSS}</style></head><body>${bodyHTML}</body></html>`);
+  doc.write(documentHTML(title, bodyHTML));
   doc.close();
   const run = () => {
     try { frame.contentWindow.focus(); frame.contentWindow.print(); }

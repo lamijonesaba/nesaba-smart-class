@@ -106,6 +106,20 @@ js/views-admin.js     # laporan, generator dokumen, pengaturan
 - **Ekspor:** CSV UTF-8 (BOM) untuk Excel, PDF lewat dialog cetak browser, cadangan JSON penuh.
 - **Keamanan rendering:** semua teks masuk sebagai *text node* (`h()`), markup dokumen di-escape (`escapeHTML`), tidak ada `innerHTML` dari input pengguna.
 
+## Catatan rilis
+
+**1.0.2 — perbaikan hasil pengujian ulang**
+
+- Nilai ujian dinormalkan ke skala 0–100. Sebelumnya skor menjumlahkan poin mentah (total butir 110), sehingga nilai bisa melebihi 100 dan tidak sebanding dengan KKM.
+- Token ujian kini benar-benar menjadi syarat: membuka `#/ujian/<id>` langsung tetap meminta token, dan token tervalidasi disimpan per sesi.
+- Setelan "acak urutan soal" berfungsi: urutan disimpan per attempt agar konsisten saat halaman dimuat ulang.
+- Pengerjaan yang tertinggal (tab ditutup) dilanjutkan otomatis dengan sisa waktu berjalan; waktu habis memicu pengumpulan otomatis.
+- Sisa attempt setelah pengumpulan tidak lagi muncul sebagai "sedang mengerjakan" di monitoring guru.
+- Cadangan JSON tidak lagi disisipi BOM (sebelumnya berkas cadangan sendiri gagal dipulihkan), pemulihan memvalidasi berkas sebelum meminta konfirmasi, dan attempt lama dibersihkan.
+- Unduhan `.doc` kini berisi HTML lengkap bergaya, bukan potongan markup.
+- Nilai boleh dikosongkan ("belum dinilai") tanpa dipaksa menjadi 0.
+- Tombol palet soal kembali memakai warna status yang benar untuk soal aktif.
+
 ## Batasan yang perlu diketahui
 
 Ini aplikasi **sisi klien**, bukan sistem multi-pengguna:

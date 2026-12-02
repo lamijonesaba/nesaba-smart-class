@@ -369,7 +369,8 @@ table.data input[type="number"], table.data input[type="text"] { min-height: 36p
 }
 .pal-btn[data-state="answered"] { background: var(--green); border-color: var(--green); color: #fff; }
 .pal-btn[data-state="flag"] { background: var(--amber); border-color: var(--amber); color: #fff; }
-.pal-btn[data-state="current"] { outline: 3px solid var(--amber); outline-offset: 1px; }
+.pal-btn.current { outline: 3px solid var(--amber); outline-offset: 1px; }
+.pal-btn.current[data-state="answered"] { background: var(--green); border-color: var(--green); color: #fff; }
 .pal-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: .72rem; color: var(--muted); }
 .pal-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 4px; }
 
