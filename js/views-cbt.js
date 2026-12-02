@@ -897,7 +897,8 @@ export function renderHasil({ subId, session }) {
 
   const lulus = sub.score >= exam.kkm;
   const essays = exam.questions.filter((q) => q.type === 'essay');
-  const pending = essays.some((q) => !sub.graded?.[q.id]);
+  // Esai dianggap menunggu penilaian hanya bila dijawab tetapi belum diberi skor.
+  const pending = essays.some((q) => essayText(sub.answers[q.id]).trim() && !sub.graded?.[q.id]);
 
   return h('div', { class: 'shell' },
     h('aside', { class: 'side' }, h('div', { class: 'brand' },

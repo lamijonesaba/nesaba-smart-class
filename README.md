@@ -1,5 +1,7 @@
 # Nesaba Smart Class
 
+**Live:** https://lamijonesaba.github.io/nesaba-smart-class/ · **Repositori:** https://github.com/lamijonesaba/nesaba-smart-class
+
 Aplikasi administrasi guru untuk **SMK NESABA** — jadwal, absensi, nilai Kurikulum Merdeka, jurnal, ujian CBT, laporan, dan generator perangkat ajar. Seluruh aplikasi berjalan di browser: tanpa server, tanpa basis data, tanpa biaya hosting. Cukup GitHub Pages.
 
 Mata pelajaran: **Kreativitas, Inovasi, dan Kewirausahaan (KIK)** · Guru model: **Lamijo Setyo Pramono**
