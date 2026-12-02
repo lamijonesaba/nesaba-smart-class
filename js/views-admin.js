@@ -1,11 +1,11 @@
 /* Laporan, generator dokumen, dan pengaturan. */
 
-import * as store from './store.js';
-import { SUBJECT, ELEMENTS, CP, DIMENSI, allTP, distribution, RUBRIK_LEVELS, ASESMEN, TOPIK_CONTOH } from './curriculum.js';
+import * as store from './store.js?v=1.0.0';
+import { SUBJECT, ELEMENTS, CP, DIMENSI, allTP, distribution, RUBRIK_LEVELS, ASESMEN, TOPIK_CONTOH } from './curriculum.js?v=1.0.0';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, todayISO, exportCSV, exportJSON,
   printHTML, kopSurat, nfmt, parseNum, clamp, escapeHTML, downloadFile, pct,
-} from './ui.js';
+} from './ui.js?v=1.0.0';
 
 const subj = SUBJECT.name;
 

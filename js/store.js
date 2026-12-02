@@ -2,7 +2,7 @@
    Tidak ada server: seluruh data tinggal di browser (localStorage) dan dapat
    diekspor/diimpor sebagai berkas JSON. */
 
-import { SUBJECT } from './curriculum.js';
+import { SUBJECT } from './curriculum.js?v=1.0.0';
 
 export const APP = {
   name: 'Nesaba Smart Class',

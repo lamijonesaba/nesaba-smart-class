@@ -1,11 +1,11 @@
 /* Tampilan guru: dashboard, jadwal, absensi, nilai, jurnal. */
 
-import * as store from './store.js';
-import { SUBJECT } from './curriculum.js';
+import * as store from './store.js?v=1.0.0';
+import { SUBJECT } from './curriculum.js?v=1.0.0';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, fmtDateTime, todayISO, DAYS,
   exportCSV, printHTML, kopSurat, nfmt, clamp, uid, parseNum, pct,
-} from './ui.js';
+} from './ui.js?v=1.0.0';
 
 const subj = SUBJECT.name;
 

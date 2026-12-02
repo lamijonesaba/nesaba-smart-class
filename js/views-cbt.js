@@ -1,11 +1,11 @@
 /* CBT: pengelolaan ujian oleh guru, runtime ujian murid, portal murid, monitoring kepsek. */
 
-import * as store from './store.js';
-import { SUBJECT } from './curriculum.js';
+import * as store from './store.js?v=1.0.0';
+import { SUBJECT } from './curriculum.js?v=1.0.0';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, fmtDateTime, todayISO, DAYS,
   exportCSV, printHTML, kopSurat, nfmt, uid, clamp, parseNum, pct, escapeHTML,
-} from './ui.js';
+} from './ui.js?v=1.0.0';
 
 const subj = SUBJECT.name;
 const TYPE_LABEL = { pg: 'PG biasa', pgk: 'PG kompleks', match: 'Jodohkan', tf: 'Benar/Salah', essay: 'Esai' };
