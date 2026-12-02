@@ -1,7 +1,7 @@
 /* Halaman masuk: guru, murid, dan kepala sekolah. */
 
-import * as store from './store.js?v=1.0.2';
-import { h, icon, toast } from './ui.js?v=1.0.2';
+import * as store from './store.js?v=1.1.0';
+import { h, icon, toast } from './ui.js?v=1.1.0';
 
 const TABS = [
   { id: 'guru', label: 'Guru', icon: 'book' },
@@ -30,6 +30,9 @@ export function renderLogin({ navigate, initialTab = 'guru' }) {
     h('div', { class: 'side-note', style: 'color:#8fae9d' },
       `Versi ${store.APP.version} · ${s.school.year} · ${s.school.semester}`));
 
+  // Bantuan akun contoh hanya untuk data contoh; setelah sekolah memakai data sendiri,
+  // kode akses dan sandi tidak lagi ditampilkan di halaman masuk.
+  const demo = s.meta?.demo !== false;
   const card = h('div', { class: 'login-card' });
   const seg = h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Pilih peran' });
 
@@ -51,7 +54,9 @@ export function renderLogin({ navigate, initialTab = 'guru' }) {
           h('h2', { style: 'font-family:var(--serif);margin:0' }, 'Masuk sebagai guru'),
           h('p', { class: 'muted', style: 'margin:0;font-size:.86rem' }, 'Gunakan kode akses guru yang diberikan admin sekolah.')),
         h('div', { class: 'field' }, h('label', { for: 'key' }, 'Kode akses guru'), key,
-          h('div', { class: 'hint', id: 'key-hint' }, 'Kode demo: ', h('span', { class: 'mono' }, s.auth.guruKey))),
+          h('div', { class: 'hint', id: 'key-hint' },
+            demo ? 'Kode demo: ' : 'Kode akses diberikan admin sekolah.',
+            demo ? h('span', { class: 'mono' }, s.auth.guruKey) : null)),
         h('label', { class: 'check' }, agree, h('span', null, 'Saya memahami bahwa data pada aplikasi ini tersimpan di browser perangkat ini.')),
         err,
         h('button', {
@@ -62,14 +67,14 @@ export function renderLogin({ navigate, initialTab = 'guru' }) {
             navigate('#/dashboard');
           },
         }, icon('unlock'), 'Masuk aplikasi'),
-        h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
+        demo ? h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
           h('button', {
             class: 'btn ghost small', type: 'button', onclick: () => {
               const res = store.loginGuru(s.auth.guruKey, true);
               if (res.ok) { toast('Mode demo guru aktif.', 'ok'); navigate('#/dashboard'); }
             },
           }, icon('celebrate'), 'Masuk mode demo'),
-          h('span', { class: 'hint' }, 'Demo memakai data contoh lengkap')));
+          h('span', { class: 'hint' }, 'Demo memakai data contoh lengkap')) : null);
     }
 
     if (tab === 'siswa') {
@@ -92,16 +97,18 @@ export function renderLogin({ navigate, initialTab = 'guru' }) {
             navigate('#/siswa');
           },
         }, icon('arrow'), 'Masuk portal'),
-        h('div', { class: 'callout' },
+        demo ? h('div', { class: 'callout' },
           'Akun contoh: NIS ', h('span', { class: 'mono' }, sample?.nis || '-'),
-          ' · lahir ', h('span', { class: 'mono' }, (sample?.birth || '').replace(/-/g, '').split('').length === 8 ? sample.birth.split('-').reverse().join('') : '-'),
+          ' · lahir ', h('span', { class: 'mono' }, sample?.birth ? sample.birth.split('-').reverse().join('') : '-'),
           h('div', { style: 'margin-top:8px' },
             h('button', {
               class: 'btn small ghost', type: 'button', onclick: () => {
-                const st = s.classes[0].students[0];
+                const st = s.classes[0]?.students[0];
+                if (!st) return;
                 nis.value = st.nis; birth.value = st.birth.split('-').reverse().join('');
               },
-            }, 'Isi otomatis akun contoh'))));
+            }, 'Isi otomatis akun contoh')))
+          : h('div', { class: 'hint' }, 'NIS dan tanggal lahir didaftarkan guru melalui Pengaturan → Data kelas.'));
     }
 
     if (tab === 'kepsek') {
@@ -122,14 +129,15 @@ export function renderLogin({ navigate, initialTab = 'guru' }) {
             navigate('#/kepsek');
           },
         }, icon('unlock'), 'Masuk monitoring'),
-        h('div', { class: 'callout' },
+        demo ? h('div', { class: 'callout' },
           'Akun demo: NPSN ', h('span', { class: 'mono' }, s.school.npsn), ' · sandi ', h('span', { class: 'mono' }, s.auth.kepsekPass),
           h('div', { style: 'margin-top:8px' },
             h('button', {
               class: 'btn small ghost', type: 'button', onclick: () => {
                 npsn.value = s.school.npsn; pass.value = s.auth.kepsekPass;
               },
-            }, 'Isi otomatis akun demo'))));
+            }, 'Isi otomatis akun demo')))
+          : h('div', { class: 'hint' }, 'NPSN dan sandi kepala sekolah diberikan admin sekolah.'));
     }
 
     card.replaceChildren(seg, body);

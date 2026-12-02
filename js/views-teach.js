@@ -1,11 +1,11 @@
 /* Tampilan guru: dashboard, jadwal, absensi, nilai, jurnal. */
 
-import * as store from './store.js?v=1.0.2';
-import { SUBJECT } from './curriculum.js?v=1.0.2';
+import * as store from './store.js?v=1.1.0';
+import { SUBJECT } from './curriculum.js?v=1.1.0';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, fmtDateTime, todayISO, DAYS,
-  exportCSV, printHTML, kopSurat, nfmt, clamp, uid, parseNum, pct,
-} from './ui.js?v=1.0.2';
+  exportCSV, printHTML, kopSurat, nfmt, clamp, uid, parseNum, pct, escapeHTML,
+} from './ui.js?v=1.1.0';
 
 const subj = SUBJECT.name;
 
@@ -211,13 +211,13 @@ function printJadwal() {
   const s = store.get();
   const rows = [1, 2, 3, 4, 5, 6].map((d) => {
     const list = s.schedule.filter((x) => x.day === d).sort((a, b) => a.start.localeCompare(b.start));
-    return `<tr><td>${DAYS[d]}</td><td>${list.length ? list.map((x) => `${x.start}–${x.end} · ${store.classById(x.classId)?.name || ''} · ${x.room || ''}`).join('<br>') : '—'}</td></tr>`;
+    return `<tr><td>${DAYS[d]}</td><td>${list.length ? list.map((x) => `${escapeHTML(x.start)}–${escapeHTML(x.end)} · ${escapeHTML(store.classById(x.classId)?.name || '')} · ${escapeHTML(x.room || '')}`).join('<br>') : '—'}</td></tr>`;
   }).join('');
   return `${kopSurat(s.school)}
     <h1>Jadwal Mengajar Mingguan</h1>
-    <div class="meta"><b>Guru</b><span>${s.teacher.name}</span><b>Mata pelajaran</b><span>${SUBJECT.name}</span><b>Semester</b><span>${s.school.semester} ${s.school.year}</span></div>
+    <div class="meta"><b>Guru</b><span>${escapeHTML(s.teacher.name)}</span><b>Mata pelajaran</b><span>${escapeHTML(SUBJECT.name)}</span><b>Semester</b><span>${escapeHTML(s.school.semester)} ${escapeHTML(s.school.year)}</span></div>
     <table><thead><tr><th style="width:110px">Hari</th><th>Jadwal</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="sig"><div>Mengetahui,<br>Kepala Sekolah<div class="name">${s.school.principal}</div></div><div>Guru Mata Pelajaran<div class="name">${s.teacher.name}</div></div></div>`;
+    <div class="sig"><div>Mengetahui,<br>Kepala Sekolah<div class="name">${escapeHTML(s.school.principal)}</div></div><div>Guru Mata Pelajaran<div class="name">${escapeHTML(s.teacher.name)}</div></div></div>`;
 }
 
 /* -------------------------------------------------------------- absensi */
@@ -328,13 +328,13 @@ function rekapRows(classId, subject) {
 function printRekapAbsensi(classId, subject) {
   const s = store.get();
   const rows = rekapRows(classId, subject)
-    .map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6]}%</td></tr>`).join('');
+    .map((r) => `<tr><td>${escapeHTML(r[0])}</td><td>${escapeHTML(r[1])}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6]}%</td></tr>`).join('');
   return `${kopSurat(s.school)}
     <h1>Rekap Kehadiran Murid</h1>
-    <div class="meta"><b>Kelas</b><span>${store.classById(classId)?.name}</span><b>Mata pelajaran</b><span>${subject}</span><b>Guru</b><span>${s.teacher.name}</span></div>
+    <div class="meta"><b>Kelas</b><span>${escapeHTML(store.classById(classId)?.name || '')}</span><b>Mata pelajaran</b><span>${escapeHTML(subject)}</span><b>Guru</b><span>${escapeHTML(s.teacher.name)}</span></div>
     <table><thead><tr><th>NIS</th><th>Nama</th><th>H</th><th>S</th><th>I</th><th>A</th><th>Hadir</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="note">Keterangan: H = hadir, S = sakit, I = izin, A = alpa.</p>
-    <div class="sig"><div>Guru Mata Pelajaran<div class="name">${s.teacher.name}</div></div></div>`;
+    <div class="sig"><div>Guru Mata Pelajaran<div class="name">${escapeHTML(s.teacher.name)}</div></div></div>`;
 }
 
 /* ---------------------------------------------------------------- nilai */
@@ -399,19 +399,40 @@ export function renderNilai({ rerender }) {
       last.textContent = store.deskripsi(g, fin);
     }
 
-    const fillSTS = () => {
+    const fillSTS = async () => {
       const exams = s.exams.filter((e) => e.classIds.includes(state.classId));
-      const subs = s.submissions.filter((x) => exams.some((e) => e.id === x.examId) && x.classId === state.classId);
-      if (!subs.length) { toast('Belum ada jawaban ujian pada kelas ini.', 'warn'); return; }
+      const allSubs = s.submissions.filter((x) => exams.some((e) => e.id === x.examId) && x.classId === state.classId);
+      // Lewati jawaban yang esainya belum dinilai: rata-ratanya belum final.
+      const usable = allSubs.filter((x) => {
+        const ex = s.exams.find((e) => e.id === x.examId);
+        const hasEssay = (ex?.questions || []).some((q) => q.type === 'essay');
+        return !hasEssay || x.status === 'graded';
+      });
+      const skipped = allSubs.length - usable.length;
+      if (!usable.length) {
+        toast(skipped ? 'Semua jawaban masih menunggu penilaian esai.' : 'Belum ada jawaban ujian pada kelas ini.', 'warn');
+        return;
+      }
+      const affected = roster.filter((st) => usable.some((x) => x.nis === st.nis)).length;
+      const yes = await confirmDialog(
+        'Isi nilai STS dari rata-rata ujian?',
+        `${affected} nilai STS akan ditimpa dengan rata-rata nilai ujian.` +
+        (skipped ? ` ${skipped} jawaban dilewati karena esainya belum dinilai.` : '') +
+        ' Nilai STS yang sudah diketik akan hilang.',
+        'Timpa nilai', true,
+      );
+      if (!yes) return;
       let n = 0;
       for (const st of roster) {
-        const own = subs.filter((x) => x.nis === st.nis);
+        const own = usable.filter((x) => x.nis === st.nis);
         if (!own.length) continue;
         const val = Math.round(own.reduce((a, b) => a + b.score, 0) / own.length);
         store.setGrade(state.classId, state.subject, st.nis, 'sts', val);
         n++;
       }
-      store.save(); toast(`Nilai STS diisi dari rata-rata ujian untuk ${n} murid.`, 'ok'); paint();
+      store.save();
+      toast(`Nilai STS diisi untuk ${n} murid${skipped ? `, ${skipped} jawaban dilewati` : ''}.`, 'ok');
+      paint();
     };
 
     host.replaceChildren(
@@ -463,14 +484,14 @@ function printNilai(classId, subject) {
   const rows = store.students(classId).map((st) => {
     const g = grades[st.nis] || {};
     const fin = store.finalScore(g);
-    return `<tr><td>${st.nis}</td><td>${st.name}</td><td>${g.s1 ?? ''}</td><td>${g.s2 ?? ''}</td><td>${g.sts ?? ''}</td><td>${g.sas ?? ''}</td><td>${fin ?? ''}</td><td>${store.predikat(fin).label}</td></tr>`;
+    return `<tr><td>${escapeHTML(st.nis)}</td><td>${escapeHTML(st.name)}</td><td>${g.s1 ?? ''}</td><td>${g.s2 ?? ''}</td><td>${g.sts ?? ''}</td><td>${g.sas ?? ''}</td><td>${fin ?? ''}</td><td>${escapeHTML(store.predikat(fin).label)}</td></tr>`;
   }).join('');
   return `${kopSurat(s.school)}
     <h1>Daftar Nilai Sumatif</h1>
-    <div class="meta"><b>Kelas</b><span>${store.classById(classId)?.name}</span><b>Mata pelajaran</b><span>${subject}</span><b>Guru</b><span>${s.teacher.name}</span><b>Semester</b><span>${s.school.semester} ${s.school.year}</span></div>
+    <div class="meta"><b>Kelas</b><span>${escapeHTML(store.classById(classId)?.name || '')}</span><b>Mata pelajaran</b><span>${escapeHTML(subject)}</span><b>Guru</b><span>${escapeHTML(s.teacher.name)}</span><b>Semester</b><span>${escapeHTML(s.school.semester)} ${escapeHTML(s.school.year)}</span></div>
     <table><thead><tr><th>NIS</th><th>Nama</th><th>S1</th><th>S2</th><th>STS</th><th>SAS</th><th>Akhir</th><th>Predikat</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="note">Bobot: Sumatif 1 ${s.settings.weights.s1}% · Sumatif 2 ${s.settings.weights.s2}% · STS ${s.settings.weights.sts}% · SAS ${s.settings.weights.sas}%.</p>
-    <div class="sig"><div>Guru Mata Pelajaran<div class="name">${s.teacher.name}</div></div></div>`;
+    <div class="sig"><div>Guru Mata Pelajaran<div class="name">${escapeHTML(s.teacher.name)}</div></div></div>`;
 }
 
 /* --------------------------------------------------------------- jurnal */
@@ -556,10 +577,10 @@ export function renderJurnal({ rerender }) {
 
 function printJurnal(list) {
   const s = store.get();
-  const rows = list.map((j) => `<tr><td>${fmtDate(j.date)}</td><td>${j.jam}</td><td>${store.classById(j.classId)?.name || ''}</td><td>${j.topic}</td><td>${j.activity}</td><td>${j.reflection}</td></tr>`).join('');
+  const rows = list.map((j) => `<tr><td>${fmtDate(j.date)}</td><td>${escapeHTML(j.jam)}</td><td>${escapeHTML(store.classById(j.classId)?.name || '')}</td><td>${escapeHTML(j.topic)}</td><td>${escapeHTML(j.activity)}</td><td>${escapeHTML(j.reflection)}</td></tr>`).join('');
   return `${kopSurat(s.school)}
     <h1>Jurnal Mengajar Guru</h1>
-    <div class="meta"><b>Guru</b><span>${s.teacher.name}</span><b>Mata pelajaran</b><span>${SUBJECT.name}</span><b>Jumlah catatan</b><span>${list.length}</span></div>
+    <div class="meta"><b>Guru</b><span>${escapeHTML(s.teacher.name)}</span><b>Mata pelajaran</b><span>${escapeHTML(SUBJECT.name)}</span><b>Jumlah catatan</b><span>${list.length}</span></div>
     <table><thead><tr><th>Tanggal</th><th>Jam</th><th>Kelas</th><th>Topik</th><th>Aktivitas</th><th>Refleksi</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="sig"><div>Guru Mata Pelajaran<div class="name">${s.teacher.name}</div></div></div>`;
+    <div class="sig"><div>Guru Mata Pelajaran<div class="name">${escapeHTML(s.teacher.name)}</div></div></div>`;
 }

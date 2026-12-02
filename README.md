@@ -30,6 +30,7 @@ Data contoh sudah terisi: **72 murid di 3 rombel**, jadwal mingguan, 11 hari abs
 - **Ujian CBT** — bangun paket ujian, 5 tipe soal (PG, PG kompleks, jodohkan, benar/salah, esai), token, durasi, KKM, batas percobaan, pengacakan, status draf/aktif/selesai; monitoring live + hentikan pengerjaan + reset pelanggaran; **analisis butir** (p-value, kategori, tindak lanjut); kartu peserta siap cetak.
 - **Jurnal** — catatan harian (topik, aktivitas, refleksi), filter kelas & tanggal, cetak.
 - **Laporan** — rekap absensi, buku nilai, jurnal, hasil ujian; ekspor CSV/Excel, cetak/PDF, **cadangan JSON** dan pemulihan.
+- **Data kelas & murid** (Pengaturan) — tambah kelas, tempel daftar murid `NIS;Nama;L/P;DDMMYYYY`, unduh daftar, hapus kelas.
 - **Generator dokumen** — 10 perangkat siap cetak: Modul Ajar, ATP, PROTA, PROMES, KKTP, Rubrik, LKPD, Asesmen Diagnostik, Kisi-kisi & Kartu Soal, Jurnal Refleksi Guru. Dibuat dari CP/TP fase E–F mapel KIK dan data sekolah Anda; bisa dicetak atau diunduh sebagai `.doc`.
 
 **Murid**
@@ -63,6 +64,14 @@ Daftar ini berasal dari audit aplikasi acuan (43 skenario uji) di dokumen terpis
 Tambahan yang tidak dimiliki acuan: deteksi bentrok jadwal, pengisian STS dari rata-rata ujian, analisis butir dengan p-value, generator dokumen tanpa API key, cadangan/pemulihan JSON, mode gelap, dan ekspor `.doc` untuk dokumen.
 
 ---
+
+## Pengujian
+
+```bash
+npm test            # 12 uji penilaian (skor soal, normalisasi, bobot, deskripsi)
+```
+
+Uji ini mengunci perilaku yang paling merugikan bila salah: skor soal objektif, normalisasi 0–100, bobot nilai akhir, predikat, dan deskripsi capaian.
 
 ## Menjalankan
 
@@ -108,6 +117,14 @@ js/views-admin.js     # laporan, generator dokumen, pengaturan
 
 ## Catatan rilis
 
+**1.1.0 — hasil audit independen (20 temuan)**
+
+Must-fix: (1) ujian/portal/kepsek kini menyatakan jelas "satu perangkat" + rekomendasi mode kios; (2) murid tidak bisa lagi membuka `#/ujian` tanpa id ujian; (3) kode guru, sandi kepsek, dan tombol demo hanya tampil selama `meta.demo` aktif (hilang otomatis setelah kredensial diganti atau data dipulihkan); (4) layar **Data kelas & murid** di Pengaturan; (5) tab yang menyimpan tidak lagi menghapus pekerjaan tab lain (sinkron saat fokus/`storage`); (6) timer ujian berhenti saat halaman ditinggalkan dan kiriman basi tidak menimpa jawaban final; (7) soal "Jodohkan" benar saat pengacakan dimatikan, pilihan kosong tidak lagi tersimpan sebagai indeks 0; (8) batas percobaan benar-benar berlaku, dengan sisa percobaan dan tombol "Coba lagi".
+
+Should-fix: (9) "Hentikan" mengumpulkan & menilai jawaban yang tersimpan; (10) mengubah kunci jawaban menilai ulang semua submission (nilai esai tetap); (11) editor menolak soal tanpa kunci/opsi kosong; (12) hasil ujian hanya bisa dibuka pemiliknya; (13) tanggal memakai waktu lokal, bukan UTC; (14) laporan hasil ujian disaring per kelas dan rentang tanggal; (15) "Isi STS dari ujian" meminta konfirmasi dan melewati esai yang belum dinilai; (16) semua cetakan meng-escape teks dari data; (17) deskripsi hanya menyebut komponen yang sudah dinilai; (18) esai bernilai 0 tidak lagi "menunggu penilaian"; (19) 12 uji penilaian otomatis.
+
+Nice-to-have: (20) kode mati dibuang, timer monitoring berhenti saat pindah halaman, tombol reset pelanggaran, dan satu jalur pemulihan cadangan.
+
 **1.0.2 — perbaikan hasil pengujian ulang**
 
 - Nilai ujian dinormalkan ke skala 0–100. Sebelumnya skor menjumlahkan poin mentah (total butir 110), sehingga nilai bisa melebihi 100 dan tidak sebanding dengan KKM.
@@ -124,7 +141,8 @@ js/views-admin.js     # laporan, generator dokumen, pengaturan
 
 Ini aplikasi **sisi klien**, bukan sistem multi-pengguna:
 
-- Data tersimpan **per perangkat dan per browser**. Tidak ada sinkronisasi antar perangkat; gunakan cadangan JSON untuk memindahkan data.
+- **Ujian & portal murid hanya untuk satu perangkat (demo).** Jawaban murid tidak otomatis sampai ke perangkat guru. Untuk ujian kelas nyata, gunakan satu perangkat bergiliran (mode kios) atau kumpulkan jawaban di kertas lalu masukkan lewat **Nilai → Isi STS dari ujian** setelah guru menilai. Halaman ujian, portal, dan monitoring kepala sekolah menampilkan catatan ini.
+- Data tersimpan **per perangkat dan per browser**. Tidak ada sinkronisasi antar perangkat; gunakan cadangan JSON untuk memindahkan data. Beberapa tab pada perangkat yang sama kini saling menyegarkan.
 - Login bersifat **pembatas akses, bukan autentikasi sejati**. Siapa pun yang membuka DevTools dapat membaca data di browser ini. Jangan menyimpan data sensitif murid tanpa izin.
 - Penilaian esai dilakukan manual oleh guru (memang seharusnya begitu).
 - Pengawasan ujian bersifat ringan (tab/fokus) — gunakan pengawas ruang untuk ujian berisiko tinggi.

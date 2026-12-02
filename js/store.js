@@ -2,11 +2,11 @@
    Tidak ada server: seluruh data tinggal di browser (localStorage) dan dapat
    diekspor/diimpor sebagai berkas JSON. */
 
-import { SUBJECT } from './curriculum.js?v=1.0.2';
+import { SUBJECT } from './curriculum.js?v=1.1.0';
 
 export const APP = {
   name: 'Nesaba Smart Class',
-  version: '1.0.2',
+  version: '1.1.0',
   build: '2026.12',
   storageKey: 'nesaba.state.v1',
   sessionKey: 'nesaba.session.v1',
@@ -112,7 +112,7 @@ function seedState() {
     const d = new Date(base.getTime() - (i * 3 + 2) * 86400000);
     return {
       id: 'jr_' + (i + 1),
-      date: d.toISOString().slice(0, 10),
+      date: localISO(d),
       jam: i % 2 ? '09:45–11:45' : '07:30–09:30',
       classId: classes[i % classes.length].id,
       subject: SUBJECT.name,
@@ -307,7 +307,6 @@ function seedState() {
       weights: { s1: 20, s2: 20, sts: 30, sas: 30 },
       theme: 'light',
       showDemoBanner: true,
-      examLock: true,
     },
     auth: { guruKey: GURU_KEY, kepsekPass: KEPSEK_PASS },
     activity: [],
@@ -332,13 +331,17 @@ function buildAnswers(questions, target) {
 
 /* --------------------------------------------------------------- state */
 let state = null;
+let lastRaw = null;
+
+const hasStorage = () => { try { return typeof localStorage !== 'undefined' && !!localStorage; } catch { return false; } };
 
 export function load() {
+  if (!hasStorage()) { state = seedState(); return state; }
   try {
     const raw = localStorage.getItem(APP.storageKey);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.schema === 1 && parsed.school) { state = parsed; return state; }
+      if (parsed && parsed.schema === 1 && parsed.school) { state = parsed; lastRaw = raw; return state; }
     }
   } catch (err) {
     console.warn('Data lokal tidak terbaca, memuat data contoh.', err);
@@ -348,6 +351,22 @@ export function load() {
   return state;
 }
 
+/** Ambil ulang data bila tab lain baru menyimpan. Mengembalikan true jika berubah. */
+export function reloadIfChanged() {
+  try {
+    const raw = localStorage.getItem(APP.storageKey);
+    if (!raw || raw === lastRaw) return false;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.schema !== 1 || !parsed.school) return false;
+    state = parsed;
+    lastRaw = raw;
+    return true;
+  } catch (err) {
+    console.warn('Gagal menyegarkan data dari penyimpanan.', err);
+    return false;
+  }
+}
+
 export function get() {
   if (!state) load();
   return state;
@@ -355,9 +374,12 @@ export function get() {
 
 export function save() {
   if (!state) return;
+  if (!hasStorage()) return; // mis. di lingkungan uji Node
   state.meta.updatedAt = new Date().toISOString();
   try {
-    localStorage.setItem(APP.storageKey, JSON.stringify(state));
+    const raw = JSON.stringify(state);
+    localStorage.setItem(APP.storageKey, raw);
+    lastRaw = raw;
   } catch (err) {
     console.error('Gagal menyimpan', err);
     throw new Error('Penyimpanan browser penuh. Unduh cadangan lalu hapus data lama.');
@@ -408,6 +430,12 @@ export function replaceState(next) {
   save();
   try { localStorage.removeItem(ATTEMPTS_KEY); } catch { /* abaikan */ }
   return state;
+}
+
+export function endDemoMode() {
+  const s = get();
+  if (s.meta) s.meta.demo = false;
+  save();
 }
 
 export function logActivity(action, detail = '') {
@@ -528,6 +556,96 @@ function fmtShort(iso) {
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 }
 
+/* ------------------------------------------------------------- kelas */
+export function addClass({ name, level = 'X', phase = 'E', room = '' }) {
+  const s = get();
+  if (!name || !name.trim()) throw new Error('Nama kelas wajib diisi.');
+  if (s.classes.some((c) => c.name.toLowerCase() === name.trim().toLowerCase())) throw new Error('Nama kelas sudah dipakai.');
+  const cls = {
+    id: 'cls_' + Date.now().toString(36),
+    name: name.trim(), level, phase, room, homeroom: s.teacher.name, students: [],
+  };
+  s.classes.push(cls);
+  logActivity('Tambah kelas', cls.name);
+  save();
+  return cls;
+}
+
+export function deleteClass(classId) {
+  const s = get();
+  if (s.classes.length <= 1) throw new Error('Minimal satu kelas harus tetap ada.');
+  const cls = s.classes.find((c) => c.id === classId);
+  if (!cls) throw new Error('Kelas tidak ditemukan.');
+  s.classes = s.classes.filter((c) => c.id !== classId);
+  s.schedule = s.schedule.filter((x) => x.classId !== classId);
+  for (const key of Object.keys(s.attendance)) if (key.split('|')[1] === classId) delete s.attendance[key];
+  for (const key of Object.keys(s.grades)) if (key.startsWith(classId + '|')) delete s.grades[key];
+  s.journal = s.journal.filter((j) => j.classId !== classId);
+  for (const ex of s.exams) ex.classIds = ex.classIds.filter((id) => id !== classId);
+  logActivity('Hapus kelas', cls.name);
+  save();
+  return true;
+}
+
+/**
+ * Baca baris murid: NIS;Nama;L|P;DDMMYYYY (pemisah ; , atau tab).
+ * Mengembalikan { parsed, problems } tanpa mengubah data.
+ */
+export function parseStudentRows(rows) {
+  const parsed = [];
+  const problems = [];
+  const seen = new Set();
+  rows.forEach((raw, i) => {
+    const line = String(raw).trim();
+    if (!line) return;
+    const parts = line.split(/[;,\t]/).map((x) => x.trim());
+    const [nis, name, gender, birth] = parts;
+    if (!nis || !name) { problems.push(`Baris ${i + 1}: NIS dan nama wajib diisi.`); return; }
+    if (seen.has(nis)) { problems.push(`Baris ${i + 1}: NIS ${nis} ganda.`); return; }
+    let iso = '';
+    if (birth) {
+      const digits = birth.replace(/[^0-9]/g, '');
+      if (digits.length === 8) iso = `${digits.slice(4)}-${digits.slice(2, 4)}-${digits.slice(0, 2)}`;
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(birth)) iso = birth;
+      else { problems.push(`Baris ${i + 1}: tanggal lahir harus DDMMYYYY.`); return; }
+      const [y, mo, da] = iso.split('-').map(Number);
+      const dt = new Date(iso + 'T00:00:00');
+      if (!y || dt.getFullYear() !== y || dt.getMonth() + 1 !== mo || dt.getDate() !== da) {
+        problems.push(`Baris ${i + 1}: tanggal lahir tidak valid (${birth}).`);
+        return;
+      }
+    }
+    seen.add(nis);
+    parsed.push({ nis, name, gender: (gender || 'L').toUpperCase().startsWith('P') ? 'P' : 'L', birth: iso });
+  });
+  return { parsed, problems };
+}
+
+/** Validasi awal untuk UI: kembalikan daftar masalah (kosong = aman). */
+export function validateStudentRows(rows) {
+  const { parsed, problems } = parseStudentRows(rows);
+  if (!problems.length && !parsed.length) return ['Tidak ada baris murid yang bisa dibaca.'];
+  return problems;
+}
+
+export function setClassStudents(classId, rows, mode = 'replace') {
+  const s = get();
+  const cls = s.classes.find((c) => c.id === classId);
+  if (!cls) throw new Error('Kelas tidak ditemukan.');
+  const { parsed, problems } = parseStudentRows(rows);
+  if (problems.length) throw new Error(problems.slice(0, 3).join(' '));
+  if (!parsed.length) throw new Error('Tidak ada baris murid yang bisa dibaca.');
+  if (mode === 'append') {
+    const existing = new Set(cls.students.map((x) => x.nis));
+    cls.students = [...cls.students, ...parsed.filter((x) => !existing.has(x.nis))];
+  } else {
+    cls.students = parsed;
+  }
+  logActivity(mode === 'append' ? 'Tambah murid' : 'Ganti daftar murid', `${cls.name}: ${parsed.length} baris`);
+  save();
+  return cls.students.length;
+}
+
 /* -------------------------------------------------------------- nilai */
 export const gradeKey = (classId, subject) => `${classId}|${subject}`;
 
@@ -547,9 +665,12 @@ export function weights() {
   return get().settings.weights;
 }
 
-export function finalScore(g) {
+export function finalScore(g, customWeights = null) {
   if (!g) return null;
-  const w = weights();
+  let w = customWeights;
+  if (!w) {
+    try { w = weights(); } catch { w = { s1: 20, s2: 20, sts: 30, sas: 30 }; }
+  }
   const parts = [['s1', w.s1], ['s2', w.s2], ['sts', w.sts], ['sas', w.sas]];
   let sum = 0, used = 0;
   for (const [k, weight] of parts) {
@@ -570,11 +691,16 @@ export function predikat(score) {
 
 export function deskripsi(g, score) {
   if (!g || score === null) return '';
-  const comps = [['Sumatif 1', Number(g.s1) || 0], ['Sumatif 2', Number(g.s2) || 0], ['STS', Number(g.sts) || 0], ['SAS', Number(g.sas) || 0]];
+  // Hanya komponen yang sudah dinilai yang boleh disebut sebagai kuat/lemah.
+  const comps = [['Sumatif 1', g.s1], ['Sumatif 2', g.s2], ['STS', g.sts], ['SAS', g.sas]]
+    .filter(([, v]) => v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)))
+    .map(([k, v]) => [k, Number(v)]);
+  if (!comps.length) return '';
   const best = comps.reduce((a, b) => (b[1] > a[1] ? b : a));
   const worst = comps.reduce((a, b) => (b[1] < a[1] ? b : a));
   const head = score >= 85 ? 'Sangat baik dalam' : score >= 75 ? 'Baik dalam' : 'Cukup dalam';
-  return `${head} memahami konsep kreativitas dan kewirausahaan (terlihat pada ${best[0]}). Perlu penguatan pada ${worst[0]} dan penerapan perhitungan usaha.`;
+  const tail = best[1] > worst[1] ? ` Perlu penguatan pada ${worst[0]} dan penerapan perhitungan usaha.` : '';
+  return `${head} memahami konsep kreativitas dan kewirausahaan (terlihat pada ${best[0]}).${tail}`;
 }
 
 /* ---------------------------------------------------- bank soal / ujian */
@@ -586,6 +712,16 @@ export function saveExam(exam) {
   const idx = s.exams.findIndex((e) => e.id === exam.id);
   if (idx >= 0) s.exams[idx] = exam;
   else s.exams.push(exam);
+  // Kunci jawaban bisa berubah: nilai ulang jawaban objektif, nilai esai manual dipertahankan.
+  for (const sub of s.submissions.filter((x) => x.examId === exam.id)) {
+    const manual = {};
+    for (const q of exam.questions) if (q.type === 'essay') manual[q.id] = Number(sub.graded?.[q.id]) || 0;
+    const regraded = gradeExam(exam, sub.answers || {}, manual);
+    sub.graded = regraded.perQ;
+    sub.score = regraded.score;
+    sub.rawScore = regraded.raw;
+    sub.totalPoints = regraded.max;
+  }
   logActivity('Simpan ujian', exam.title);
   save();
 }
@@ -654,9 +790,23 @@ export function gradeExam(exam, answers, manual = {}) {
   return { score, raw: Math.round(raw * 10) / 10, max, perQ };
 }
 
+export function attemptsUsed(examId, nis) {
+  // Satu submission dipakai ulang tiap percobaan, jadi hitung dari penghitung `tries`
+  // (bukan jumlah baris) agar batas percobaan benar-benar berlaku.
+  return get().submissions
+    .filter((x) => x.examId === examId && x.nis === String(nis))
+    .reduce((n, x) => Math.max(n, Number(x.tries) || 1), 0);
+}
+
 export function submitExam({ exam, student, answers, startedAt, violations = 0, auto = false }) {
   const s = get();
+  const existing = s.submissions.find((x) => x.examId === exam.id && x.nis === String(student.nis));
+  // Pengiriman basi (timer lama yang berjalan setelah jawaban final dikirim) tidak boleh menimpa.
+  if (existing && startedAt && existing.submittedAt && new Date(startedAt) < new Date(existing.submittedAt)) {
+    return existing;
+  }
   const graded = gradeExam(exam, answers, {});
+  const tries = (existing?.tries || 0) + 1;
   const sub = {
     id: 'sub_' + Date.now().toString(36),
     examId: exam.id,
@@ -672,13 +822,39 @@ export function submitExam({ exam, student, answers, startedAt, violations = 0, 
     violations,
     status: 'submitted',
     auto,
+    tries,
+    bestScore: Math.max(graded.score, existing?.bestScore || 0),
     startedAt: startedAt || new Date().toISOString(),
     submittedAt: new Date().toISOString(),
     durationSec: startedAt ? Math.round((Date.now() - new Date(startedAt).getTime()) / 1000) : 0,
   };
-  const idx = s.submissions.findIndex((x) => x.examId === exam.id && x.nis === student.nis);
-  if (idx >= 0) s.submissions[idx] = sub; else s.submissions.push(sub);
+  if (existing) {
+    const idx = s.submissions.indexOf(existing);
+    s.submissions[idx] = sub;
+  } else s.submissions.push(sub);
   logActivity('Kirim ujian', `${student.name} · ${exam.title}`);
+  save();
+  return sub;
+}
+
+/** Guru menghentikan pengerjaan: jawaban yang sudah tersimpan ikut dinilai. */
+export function stopAttempt(examId, nis, message = 'Dihentikan oleh guru.') {
+  const attempt = attemptGet(examId, nis);
+  if (!attempt) return null;
+  const exam = examById(examId);
+  const student = studentByNis(nis);
+  if (!exam || !student) { attemptSetStatus(examId, nis, 'stopped', message); return null; }
+  const sub = submitExam({
+    exam,
+    student: { ...student, classId: student.classId },
+    answers: attempt.answers || {},
+    startedAt: attempt.startedAt,
+    violations: attempt.violations || 0,
+    auto: true,
+  });
+  sub.stopped = true;
+  sub.status = 'submitted';
+  attemptClear(examId, nis);
   save();
   return sub;
 }
@@ -700,12 +876,6 @@ export function resetViolations(subId) {
   const s = get();
   const sub = s.submissions.find((x) => x.id === subId);
   if (sub) { sub.violations = 0; save(); }
-}
-
-export function stopSubmission(subId) {
-  const s = get();
-  const sub = s.submissions.find((x) => x.id === subId);
-  if (sub) { sub.status = 'stopped'; sub.submittedAt = new Date().toISOString(); save(); }
 }
 
 /** Analisis butir sederhana: p-value (rata-rata skor / poin maksimum). */
@@ -793,7 +963,7 @@ export function dashboardStats() {
   const s = get();
   const today = new Date();
   const day = today.getDay();
-  const iso = today.toISOString().slice(0, 10);
+  const iso = localISO(today);
   const todays = scheduleFor(day);
   const studentCount = s.classes.reduce((n, c) => n + c.students.length, 0);
   let present = 0, recorded = 0;
@@ -807,7 +977,7 @@ export function dashboardStats() {
   const avg = subs.length ? Math.round((subs.reduce((a, b) => a + b.score, 0) / subs.length) * 10) / 10 : 0;
   const week = Array.from({ length: 7 }).map((_, i) => {
     const d = new Date(today.getTime() - (6 - i) * 86400000);
-    const diso = d.toISOString().slice(0, 10);
+    const diso = localISO(d);
     let h = 0, t = 0;
     for (const [key, val] of Object.entries(s.attendance)) {
       if (key.split('|')[0] !== diso) continue;

@@ -1,11 +1,11 @@
 /* Kerangka aplikasi: shell, navigasi, sesi, tema, dan router hash. */
 
-import * as store from './store.js?v=1.0.2';
-import { h, icon, toast, initials, confirmDialog, clear } from './ui.js?v=1.0.2';
-import { renderLogin } from './views-auth.js?v=1.0.2';
-import { renderDashboard, renderJadwal, renderAbsensi, renderNilai, renderJurnal } from './views-teach.js?v=1.0.2';
-import { renderUjian, renderExam, renderHasil, renderPortalSiswa, renderKepsek } from './views-cbt.js?v=1.0.2';
-import { renderLaporan, renderDokumen, renderSetting } from './views-admin.js?v=1.0.2';
+import * as store from './store.js?v=1.1.0';
+import { h, icon, toast, initials, confirmDialog, clear } from './ui.js?v=1.1.0';
+import { renderLogin } from './views-auth.js?v=1.1.0';
+import { renderDashboard, renderJadwal, renderAbsensi, renderNilai, renderJurnal } from './views-teach.js?v=1.1.0';
+import { renderUjian, renderExam, renderHasil, renderPortalSiswa, renderKepsek } from './views-cbt.js?v=1.1.0';
+import { renderLaporan, renderDokumen, renderSetting } from './views-admin.js?v=1.1.0';
 
 const app = document.getElementById('app');
 const boot = document.getElementById('boot');
@@ -150,6 +150,8 @@ function render() {
   }
   // Batasi rute menurut peran: murid dan kepala sekolah punya ruangnya sendiri.
   if (sess?.role === 'siswa' && !['/siswa', '/ujian', '/hasil', '/login'].includes(path)) { location.hash = '#/siswa'; return; }
+  // Murid tidak boleh membuka pengelola ujian guru: /ujian hanya sah dengan id ujian.
+  if (sess?.role === 'siswa' && path === '/ujian' && !param) { location.hash = '#/siswa'; return; }
   if (sess?.role === 'kepsek' && !['/kepsek', '/login'].includes(path)) { location.hash = '#/kepsek'; return; }
   if (sess?.role === 'guru' && (path === '/kepsek' || path === '/siswa')) { location.hash = '#/dashboard'; return; }
 
@@ -211,8 +213,14 @@ function start() {
   }
   window.addEventListener('hashchange', render);
   window.addEventListener('storage', (e) => {
-    if (e.key === store.APP.storageKey || e.key === store.APP.sessionKey) render();
+    if (e.key === store.APP.storageKey) { if (store.reloadIfChanged()) render(); return; }
+    if (e.key === store.APP.sessionKey) render();
   });
+  // Saat tab kembali aktif, ambil perubahan yang dibuat tab lain sebelum pengguna menyimpan.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && store.reloadIfChanged()) render();
+  });
+  window.addEventListener('focus', () => { if (store.reloadIfChanged()) render(); });
   render();
 }
 

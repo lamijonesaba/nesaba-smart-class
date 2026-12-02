@@ -1,0 +1,11 @@
+{
+  "name": "nesaba-smart-class",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Aplikasi administrasi guru SMK NESABA — berjalan penuh di browser (GitHub Pages).",
+  "scripts": {
+    "start": "python3 -m http.server 8099",
+    "test": "node --test js/store.test.mjs"
+  }
+}

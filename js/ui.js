@@ -29,7 +29,6 @@ function append(el, children) {
   }
 }
 
-export const frag = (...children) => { const f = document.createDocumentFragment(); append(f, children); return f; };
 export const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
 
 /* ------------------------------- ikon ------------------------------- */
@@ -255,10 +254,6 @@ export function kopSurat(school) {
 }
 
 /* ------------------------------- misc ------------------------------- */
-export function debounce(fn, ms = 260) {
-  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
-}
-
 export function downloadFile(input, accept = '.json') {
   return new Promise((resolve, reject) => {
     const inp = h('input', { type: 'file', accept, style: 'display:none' });

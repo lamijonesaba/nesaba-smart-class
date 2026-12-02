@@ -1,13 +1,29 @@
 /* Laporan, generator dokumen, dan pengaturan. */
 
-import * as store from './store.js?v=1.0.2';
-import { SUBJECT, ELEMENTS, CP, DIMENSI, allTP, distribution, RUBRIK_LEVELS, ASESMEN, TOPIK_CONTOH } from './curriculum.js?v=1.0.2';
+import * as store from './store.js?v=1.1.0';
+import { SUBJECT, ELEMENTS, CP, DIMENSI, allTP, distribution, RUBRIK_LEVELS, ASESMEN, TOPIK_CONTOH } from './curriculum.js?v=1.1.0';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, todayISO, exportCSV, exportJSON,
   printHTML, documentHTML, download, kopSurat, nfmt, parseNum, clamp, escapeHTML, downloadFile, pct,
-} from './ui.js?v=1.0.2';
+} from './ui.js?v=1.1.0';
 
 const subj = SUBJECT.name;
+
+/** Satu jalur pemulihan cadangan untuk semua layar. */
+async function restoreBackup(rerender) {
+  try {
+    const file = await downloadFile(null, '.json');
+    const parsed = JSON.parse(String(file.text).replace(/^\uFEFF/, ''));
+    store.validateBackup(parsed); // tolak berkas rusak sebelum meminta konfirmasi
+    const yes = await confirmDialog('Pulihkan data?', 'Seluruh data saat ini akan diganti dengan isi berkas cadangan.', 'Pulihkan', true);
+    if (!yes) return;
+    store.replaceState(parsed);
+    toast('Data dipulihkan dari cadangan.', 'ok');
+    rerender();
+  } catch (err) {
+    toast(err.message || 'Berkas cadangan tidak valid.', 'bad');
+  }
+}
 
 /* ================================================================ LAPORAN */
 export function renderLaporan({ rerender }) {
@@ -43,7 +59,10 @@ export function renderLaporan({ rerender }) {
       return { header: ['Tanggal', 'Jam', 'Topik', 'Aktivitas', 'Refleksi'], data: list.map((j) => [j.date, j.jam, j.topic, j.activity, j.reflection]) };
     }
     const exams = s.exams.filter((e) => e.classIds.includes(state.classId));
-    const subs = s.submissions.filter((x) => exams.some((e) => e.id === x.examId));
+    const subs = s.submissions.filter((x) => exams.some((e) => e.id === x.examId)
+      && store.studentByNis(x.nis)?.classId === state.classId
+      && (!state.from || String(x.submittedAt).slice(0, 10) >= state.from)
+      && (!state.to || String(x.submittedAt).slice(0, 10) <= state.to));
     const data = subs.map((x) => {
       const ex = store.examById(x.examId);
       const kkm = ex?.kkm || 0;
@@ -97,21 +116,7 @@ export function renderLaporan({ rerender }) {
       h('p', { class: 'small muted' }, `Mencakup ${s.classes.length} kelas, ${store.allStudents().length} murid, absensi, nilai, jurnal, ujian, dan jawaban.`),
       h('div', { class: 'row', style: 'margin-top:10px' },
         h('button', { class: 'btn', type: 'button', onclick: () => exportJSON(`nesaba-backup-${todayISO()}.json`, store.get()) }, icon('download'), 'Unduh cadangan'),
-        h('button', {
-          class: 'btn ghost', type: 'button',
-          onclick: async () => {
-            try {
-              const file = await downloadFile(null, '.json');
-              const parsed = JSON.parse(String(file.text).replace(/^\uFEFF/, ''));
-              store.validateBackup(parsed); // tolak berkas rusak sebelum meminta konfirmasi
-              const yes = await confirmDialog('Pulihkan data?', 'Seluruh data saat ini akan diganti dengan isi berkas cadangan.', 'Pulihkan', true);
-              if (!yes) return;
-              store.replaceState(parsed);
-              toast('Data dipulihkan dari cadangan.', 'ok');
-              rerender();
-            } catch (err) { toast(err.message || 'Berkas tidak valid.', 'bad'); }
-          },
-        }, icon('upload'), 'Pulihkan')));
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => restoreBackup(rerender) }, icon('upload'), 'Pulihkan')));
 
     const keyCard = card('Keterangan perhitungan', 'Dasar angka pada laporan',
       h('ul', { style: 'margin:0;padding-left:18px;font-size:.88rem' },
@@ -127,7 +132,7 @@ export function renderLaporan({ rerender }) {
   return host;
 }
 
-const firstOfMonth = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
+const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
 
 function printLaporan(state, { header, data }) {
   const s = store.get();
@@ -434,6 +439,90 @@ export function renderSetting({ rerender }) {
       },
     }, 'Simpan bobot'));
 
+  const classSel = h('select', { id: 'cls-pick', onchange: () => syncClassEditor() },
+    s.classes.map((c) => h('option', { value: c.id }, `${c.name} · ${c.students.length} murid`)));
+  const bulk = h('textarea', {
+    id: 'cls-rows', style: 'min-height:150px;font-family:var(--mono);font-size:.85rem',
+    placeholder: '901;Nama Murid;L;03012008\n902;Nama Murid 2;P;14072008',
+  });
+  const modeReplace = h('input', { type: 'radio', name: 'cls-mode', value: 'replace', checked: true });
+  const modeAppend = h('input', { type: 'radio', name: 'cls-mode', value: 'append' });
+  const newName = h('input', { id: 'cls-new-name', placeholder: 'Contoh: X KIK 2' });
+  const newPhase = h('select', { id: 'cls-new-phase' }, ['E', 'F'].map((x) => h('option', { value: x }, 'Fase ' + x)));
+  const newRoom = h('input', { id: 'cls-new-room', placeholder: 'Ruang (opsional)' });
+
+  function syncClassEditor() {
+    const cls = store.classById(classSel.value);
+    bulk.value = cls ? cls.students.map((st) => `${st.nis};${st.name};${st.gender};${st.birth.split('-').reverse().join('')}`).join('\n') : '';
+  }
+  syncClassEditor();
+
+  const classCard = card('Data kelas & murid', 'Tambahkan kelas dan daftar murid sendiri — tidak perlu menyunting berkas JSON',
+    h('div', { class: 'row', style: 'gap:10px;align-items:end;margin-bottom:12px' },
+      h('div', { class: 'field', style: 'flex:1;min-width:200px' }, h('label', { for: 'cls-pick' }, 'Kelas'), classSel),
+      h('button', {
+        class: 'btn small', type: 'button',
+        onclick: () => {
+          const cls = store.classById(classSel.value);
+          if (!cls) return;
+          exportCSV(`murid-${cls.name}`, cls.students.map((st) => [st.nis, st.name, st.gender, st.birth.split('-').reverse().join('')]),
+            ['NIS', 'Nama', 'L/P', 'Tanggal lahir (DDMMYYYY)']);
+        },
+      }, icon('download'), 'Unduh daftar'),
+      h('button', {
+        class: 'btn small danger', type: 'button',
+        onclick: async () => {
+          const cls = store.classById(classSel.value);
+          if (!cls) return;
+          const yes = await confirmDialog('Hapus kelas?', `${cls.name} beserta jadwal, absensi, nilai, jurnal, dan keikutsertaan ujiannya akan dihapus.`, 'Hapus kelas', true);
+          if (!yes) return;
+          try { store.deleteClass(cls.id); toast('Kelas dihapus.', 'ok'); rerender(); }
+          catch (err) { toast(err.message, 'bad'); }
+        },
+      }, icon('trash'), 'Hapus kelas')),
+    field('Daftar murid (satu baris per murid: NIS;Nama;L/P;DDMMYYYY)', bulk),
+    h('div', { class: 'row', style: 'gap:14px;margin:10px 0' },
+      h('label', { class: 'check' }, modeReplace, h('span', null, 'Ganti seluruh daftar kelas ini')),
+      h('label', { class: 'check' }, modeAppend, h('span', null, 'Tambahkan ke daftar yang ada'))),
+    h('div', { class: 'row' },
+      h('button', {
+        class: 'btn primary', type: 'button',
+        onclick: async () => {
+          const rows = bulk.value.split('\n');
+          const mode = modeAppend.checked ? 'append' : 'replace';
+          const cls = store.classById(classSel.value);
+          const problems = store.validateStudentRows(rows);
+          if (problems.length) { toast(problems[0], 'bad'); return; }
+          if (mode === 'replace' && cls && cls.students.length) {
+            const incoming = rows.filter((x) => String(x).trim()).length;
+            const yes = await confirmDialog('Ganti seluruh daftar murid?',
+              `${cls.students.length} murid lama pada ${cls.name} akan diganti dengan ${incoming} baris baru.`,
+              'Ganti daftar', true);
+            if (!yes) return;
+          }
+          try {
+            const count = store.setClassStudents(classSel.value, rows, mode);
+            toast(`Daftar murid disimpan: ${count} murid.`, 'ok');
+            rerender();
+          } catch (err) { toast(err.message, 'bad'); }
+        },
+      }, icon('check'), 'Simpan daftar murid'),
+      h('span', { class: 'hint' }, 'Tanggal lahir dipakai murid untuk masuk portal (format DDMMYYYY).')),
+    h('hr', { class: 'hr' }),
+    h('div', { class: 'row', style: 'gap:10px;align-items:end' },
+      h('div', { class: 'field', style: 'flex:1;min-width:180px' }, h('label', { for: 'cls-new-name' }, 'Kelas baru'), newName),
+      h('div', { class: 'field' }, h('label', { for: 'cls-new-phase' }, 'Fase'), newPhase),
+      h('div', { class: 'field' }, h('label', { for: 'cls-new-room' }, 'Ruang'), newRoom),
+      h('button', {
+        class: 'btn', type: 'button',
+        onclick: () => {
+          try {
+            store.addClass({ name: newName.value, phase: newPhase.value, level: newPhase.value === 'E' ? 'X' : 'XI', room: newRoom.value });
+            toast('Kelas ditambahkan.', 'ok'); rerender();
+          } catch (err) { toast(err.message, 'bad'); }
+        },
+      }, icon('plus'), 'Tambah kelas')));
+
   const securityCard = card('Akses & sesi', 'Kredensial lokal untuk mode ini',
     field('Kode akses guru', h('input', { id: 'gkey', value: s.auth.guruKey })),
     h('div', { style: 'height:10px' }),
@@ -445,8 +534,9 @@ export function renderSetting({ rerender }) {
           const gk = document.getElementById('gkey').value.trim();
           const kp = document.getElementById('kpass').value.trim();
           if (gk.length < 6 || kp.length < 6) { toast('Kode dan sandi minimal 6 karakter.', 'bad'); return; }
-          s.auth.guruKey = gk; s.auth.kepsekPass = kp; store.save();
-          toast('Kredensial diperbarui.', 'ok'); rerender();
+          s.auth.guruKey = gk; s.auth.kepsekPass = kp;
+          store.endDemoMode(); // petunjuk akun contoh tidak lagi ditampilkan
+          toast('Kredensial diperbarui. Bantuan akun demo disembunyikan.', 'ok'); rerender();
         },
       }, 'Perbarui kredensial'),
       h('button', {
@@ -462,18 +552,7 @@ export function renderSetting({ rerender }) {
   const dataCard = card('Data aplikasi', `${s.classes.length} kelas · ${store.allStudents().length} murid · ${Object.keys(s.attendance).length} catatan absensi`,
     h('div', { class: 'row' },
       h('button', { class: 'btn', type: 'button', onclick: () => exportJSON(`nesaba-backup-${todayISO()}.json`, store.get()) }, icon('download'), 'Unduh cadangan'),
-      h('button', {
-        class: 'btn ghost', type: 'button', onclick: async () => {
-          try {
-            const file = await downloadFile(null, '.json');
-            const parsed = JSON.parse(String(file.text).replace(/^\uFEFF/, ''));
-            store.validateBackup(parsed); // tolak berkas rusak sebelum meminta konfirmasi
-            const yes = await confirmDialog('Pulihkan data?', 'Data saat ini akan diganti seluruhnya.', 'Pulihkan', true);
-            if (!yes) return;
-            store.replaceState(parsed); toast('Data dipulihkan.', 'ok'); rerender();
-          } catch (err) { toast(err.message || 'Berkas tidak valid.', 'bad'); }
-        },
-      }, icon('upload'), 'Pulihkan cadangan'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => restoreBackup(rerender) }, icon('upload'), 'Pulihkan cadangan'),
       h('button', {
         class: 'btn danger', type: 'button', onclick: async () => {
           const yes = await confirmDialog('Muat ulang data contoh?', 'Seluruh perubahan yang Anda buat akan hilang dan diganti data contoh awal.', 'Muat ulang data contoh', true);
@@ -504,7 +583,19 @@ export function renderSetting({ rerender }) {
         type: 'checkbox', checked: s.settings.showDemoBanner,
         onchange: (e) => { store.get().settings.showDemoBanner = e.target.checked; store.save(); rerender(); },
       }),
-      h('span', null, 'Tampilkan pengingat “data contoh” di dashboard')));
+      h('span', null, 'Tampilkan pengingat “data contoh” di dashboard')),
+    h('label', { class: 'check', style: 'margin-top:10px' },
+      h('input', {
+        type: 'checkbox', checked: s.meta?.demo !== false,
+        onchange: (e) => {
+          const st = store.get();
+          st.meta = st.meta || {};
+          st.meta.demo = e.target.checked;
+          store.save(); rerender();
+          toast(e.target.checked ? 'Bantuan akun demo ditampilkan.' : 'Bantuan akun demo disembunyikan.', 'ok');
+        },
+      }),
+      h('span', null, 'Tampilkan bantuan akun demo di halaman masuk (kode guru & sandi kepsek)')));
 
   const activity = (s.activity || []).slice(0, 8);
   const logCard = card('Aktivitas terakhir', 'Catatan perubahan pada perangkat ini',
@@ -522,6 +613,7 @@ export function renderSetting({ rerender }) {
       h('span', { class: 'chip info' }, `Versi ${store.APP.version}`)),
     h('div', { class: 'grid two' }, profileCard, h('div', { class: 'stack' }, weightCard, viewCard)),
     h('div', { class: 'grid two', style: 'margin-top:16px' }, securityCard, dataCard),
+    h('div', { style: 'margin-top:16px' }, classCard),
     h('div', { style: 'margin-top:16px' }, logCard));
   return host;
 }

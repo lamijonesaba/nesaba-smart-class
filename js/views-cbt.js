@@ -1,16 +1,19 @@
 /* CBT: pengelolaan ujian oleh guru, runtime ujian murid, portal murid, monitoring kepsek. */
 
-import * as store from './store.js?v=1.0.2';
-import { SUBJECT } from './curriculum.js?v=1.0.2';
+import * as store from './store.js?v=1.1.0';
+import { SUBJECT } from './curriculum.js?v=1.1.0';
 import {
   h, icon, toast, modal, confirmDialog, fmtDate, fmtDateTime, todayISO, DAYS,
   exportCSV, printHTML, kopSurat, nfmt, uid, clamp, parseNum, pct, escapeHTML,
-} from './ui.js?v=1.0.2';
+} from './ui.js?v=1.1.0';
 
 const subj = SUBJECT.name;
 const TYPE_LABEL = { pg: 'PG biasa', pgk: 'PG kompleks', match: 'Jodohkan', tf: 'Benar/Salah', essay: 'Esai' };
 const TYPE_SHORT = { pg: 'PG', pgk: 'PGK', match: 'JD', tf: 'B/S', essay: 'ES' };
 const essayText = (a) => (typeof a === 'string' ? a : (a && a.text) || '');
+/** Catatan jujur: data tidak berpindah antar perangkat tanpa berkas cadangan. */
+const deviceNote = (text) => h('div', { class: 'callout' },
+  h('b', null, 'Satu perangkat. '), text);
 
 /* ================================================================ GURU */
 export function renderUjian(ctx) {
@@ -50,6 +53,8 @@ export function renderUjian(ctx) {
 
     if (state.tab === 'monitoring' && state.live) {
       timer = setInterval(() => { if (!document.hidden) paint(); }, 5000);
+      // Jangan biarkan interval hidup setelah pengguna pindah halaman.
+      window.addEventListener('hashchange', () => { if (timer) { clearInterval(timer); timer = null; } }, { once: true });
     }
   }
 
@@ -279,11 +284,41 @@ export function renderUjian(ctx) {
             const classIds = store.classes().map((c) => c.id).filter((id) => chosen.includes(id));
             if (!classIds.length) { toast('Pilih minimal satu kelas peserta.', 'bad'); return false; }
             if (!draft.questions.length) { toast('Tambahkan minimal satu soal.', 'bad'); return false; }
-            const bad = draft.questions.find((q) => !String(q.text || '').trim());
-            if (bad) { toast('Masih ada soal tanpa pertanyaan.', 'bad'); return false; }
-            for (const q of draft.questions) {
-              if (q.type === 'pg' || q.type === 'pgk') q.options = q.options.filter((o) => String(o).trim());
-              if (q.type === 'match') { q.keys = q.lefts.map((_, i) => i); q.rights = q.rights.slice(0, q.lefts.length); }
+            // Tolak soal yang tidak bisa dinilai: tanpa pertanyaan, tanpa kunci,
+            // atau dengan opsi/pasangan kosong (opsi kosong tidak lagi dibuang diam-diam,
+            // karena itu menggeser posisi kunci jawaban).
+            for (let i = 0; i < draft.questions.length; i++) {
+              const q = draft.questions[i];
+              const n = i + 1;
+              if (!String(q.text || '').trim()) { toast(`Soal ${n}: pertanyaan belum diisi.`, 'bad'); return false; }
+              if (q.type === 'pg' || q.type === 'pgk') {
+                const opts = (q.options || []).map((o) => String(o || '').trim());
+                if (opts.length < 2) { toast(`Soal ${n}: perlu minimal 2 opsi jawaban.`, 'bad'); return false; }
+                if (opts.some((o) => !o)) { toast(`Soal ${n}: masih ada opsi jawaban kosong.`, 'bad'); return false; }
+                if (q.type === 'pg' && !(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < opts.length)) {
+                  toast(`Soal ${n}: pilih satu kunci jawaban.`, 'bad'); return false;
+                }
+                if (q.type === 'pgk') {
+                  const keys = Array.isArray(q.answers) ? q.answers : [];
+                  if (!keys.length) { toast(`Soal ${n}: centang minimal satu kunci jawaban.`, 'bad'); return false; }
+                  if (keys.some((k) => k < 0 || k >= opts.length)) { toast(`Soal ${n}: kunci jawaban menunjuk opsi yang tidak ada.`, 'bad'); return false; }
+                }
+              }
+              if (q.type === 'match') {
+                const lefts = q.lefts || [];
+                const rights = q.rights || [];
+                if (lefts.length < 2) { toast(`Soal ${n}: perlu minimal 2 pasangan.`, 'bad'); return false; }
+                if (lefts.some((x) => !String(x || '').trim()) || rights.some((x) => !String(x || '').trim())) {
+                  toast(`Soal ${n}: masih ada pasangan yang kosong.`, 'bad'); return false;
+                }
+                q.rights = lefts.map((_, idx) => rights[idx] || '');
+                q.keys = lefts.map((_, idx) => idx);
+              }
+              if (q.type === 'tf') {
+                const items = q.items || [];
+                if (!items.length) { toast(`Soal ${n}: tambahkan minimal satu pernyataan.`, 'bad'); return false; }
+                if (items.some((it) => !String(it.statement || '').trim())) { toast(`Soal ${n}: ada pernyataan yang kosong.`, 'bad'); return false; }
+              }
             }
             store.saveExam({
               ...draft, title: title.value.trim(), token: token.value.trim().toUpperCase() || 'UJIAN',
@@ -356,8 +391,8 @@ export function renderUjian(ctx) {
                     onclick: async () => {
                       const yes = await confirmDialog('Hentikan ujian murid?', `Pengerjaan ${st?.name || a.nis} akan dihentikan dan tidak dapat dilanjutkan.`, 'Hentikan', true);
                       if (!yes) return;
-                      store.attemptSetStatus(exam.id, a.nis, 'stopped', 'Dihentikan oleh guru.');
-                      toast('Pengerjaan dihentikan.', 'ok'); paint();
+                      store.stopAttempt(exam.id, a.nis, 'Dihentikan oleh guru; jawaban yang tersimpan tetap dinilai.');
+                      toast('Pengerjaan dihentikan dan jawaban tersimpan ikut dinilai.', 'ok'); paint();
                     },
                   }, 'Hentikan')));
               }
@@ -368,8 +403,13 @@ export function renderUjian(ctx) {
                 h('td', { class: 'center' }, '100%'),
                 h('td', { class: 'center' }, sb.violations || 0),
                 h('td', { class: 'center' }, h('b', null, nfmt(sb.score))),
-                h('td', null, h('span', { class: 'chip ' + (sb.score >= exam.kkm ? 'ok' : 'bad') }, sb.status === 'graded' ? 'Sudah dinilai' : 'Terkumpul')),
-                h('td', null, h('button', { class: 'btn small ghost', type: 'button', onclick: () => openGrading(sb) }, 'Periksa')));
+                h('td', null, h('span', { class: 'chip ' + (sb.score >= exam.kkm ? 'ok' : 'bad') }, sb.stopped ? 'Dihentikan' : sb.status === 'graded' ? 'Sudah dinilai' : 'Terkumpul')),
+                h('td', null, h('div', { class: 'row', style: 'gap:4px' },
+                  h('button', { class: 'btn small ghost', type: 'button', onclick: () => openGrading(sb) }, 'Periksa'),
+                  sb.violations ? h('button', {
+                    class: 'btn small ghost', type: 'button', title: 'Nol-kan hitungan pelanggaran murid ini',
+                    onclick: () => { store.resetViolations(sb.id); toast('Hitungan pelanggaran direset.', 'ok'); paint(); },
+                  }, 'Reset pelanggaran') : null)));
             }))))
           : h('div', { class: 'empty' }, h('strong', null, 'Belum ada peserta'), 'Bagikan token ', h('span', { class: 'mono' }, exam.token), ' kepada murid untuk mulai mengerjakan.')),
       h('div', { class: 'callout' },
@@ -545,8 +585,10 @@ export function renderExam({ examId, session, navigate }) {
       h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali ke portal'));
   }
   const prevSub = store.submissionOf(exam.id, session.nis);
-  if (prevSub && (prevSub.status === 'submitted' || prevSub.status === 'graded') && exam.maxAttempts <= 1) {
-    return centeredCard('Sudah mengumpulkan', `Nilai Anda ${nfmt(prevSub.score)}. Ujian ini hanya boleh dikerjakan satu kali.`,
+  const used = store.attemptsUsed(exam.id, session.nis);
+  if (prevSub && used >= (exam.maxAttempts || 1)) {
+    return centeredCard('Batas percobaan tercapai',
+      `Nilai terakhir Anda ${nfmt(prevSub.score)}. Ujian ini boleh dikerjakan ${exam.maxAttempts || 1} kali.`,
       h('a', { class: 'btn primary', href: '#/hasil/' + prevSub.id }, 'Lihat hasil'));
   }
 
@@ -580,7 +622,8 @@ export function renderExam({ examId, session, navigate }) {
         rule('Jawaban tersimpan otomatis setiap kali diubah.'),
         rule('Waktu berjalan terus meski halaman ditutup; sisa waktu mengikuti waktu mulai.'),
         rule('Jika keluar dari halaman, buka kembali tautan yang sama untuk melanjutkan.')),
-      h('div', { class: 'callout' }, 'Aplikasi akan mencoba masuk mode layar penuh. Jika browser menolak, ujian tetap dapat dikerjakan dengan pengawasan guru di ruang ujian.'),
+      h('div', { class: 'callout' },
+        'Jawaban disimpan di perangkat ini saja. Guru harus memeriksa hasil pada perangkat yang sama, atau gunakan satu perangkat bergiliran (mode kios). Aplikasi juga mencoba masuk mode layar penuh; bila browser menolak, ujian tetap dapat dikerjakan dengan pengawasan guru.'),
       h('div', { class: 'row', style: 'margin-top:14px' },
         h('button', { class: 'btn primary', type: 'button', onclick: startExam }, icon('unlock'), 'Mulai ujian'),
         h('a', { class: 'btn ghost', href: '#/siswa' }, 'Batal'))));
@@ -647,10 +690,11 @@ export function renderExam({ examId, session, navigate }) {
     shell.append(head, bodyHost);
 
     function shuffleFor(qid) {
-      if (exam.shuffle === false) return exam.questions;
+      const n = exam.questions.find((q) => q.id === qid)?.rights?.length || 0;
+      // Tanpa pengacakan, pilihan kanan tetap berurutan 0..n-1 (bukan daftar soal).
+      if (exam.shuffle === false) return Array.from({ length: n }, (_, i) => i);
       if (!attempt.shuffles[qid]) {
         const arr = [];
-        const n = exam.questions.find((q) => q.id === qid)?.rights?.length || 0;
         for (let i = 0; i < n; i++) arr.push(i);
         for (let i = arr.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -707,7 +751,9 @@ export function renderExam({ examId, session, navigate }) {
         q.lefts.forEach((left, li) => {
           const sel = h('select', {
             onchange: (e) => {
-              attempt.answers[q.id] = { ...(attempt.answers[q.id] || {}), [li]: Number(e.target.value) };
+              const map = { ...(attempt.answers[q.id] || {}) };
+              if (e.target.value === '') delete map[li]; else map[li] = Number(e.target.value);
+              attempt.answers[q.id] = map;
               persist(); paintPalette();
             },
           }, h('option', { value: '' }, '— pilih pasangan —'),
@@ -837,8 +883,12 @@ export function renderExam({ examId, session, navigate }) {
     };
     const onVis = () => { if (document.hidden) violation('TAB_SWITCH'); };
     const onBlur = () => violation('WINDOW_BLUR');
+    // Meninggalkan halaman (tombol Back / ganti hash) harus menghentikan timer,
+    // supaya tidak ada salinan kedua yang mengirim jawaban lama saat waktu habis.
+    const onLeave = () => { if (!submitted) cleanup(); };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('hashchange', onLeave, { once: true });
 
     function checkStop() {
       const fresh = store.attemptGet(exam.id, session.nis);
@@ -857,6 +907,7 @@ export function renderExam({ examId, session, navigate }) {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('beforeunload', saveOnExit);
+      window.removeEventListener('hashchange', onLeave);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     }
 
@@ -932,15 +983,17 @@ function centeredCard(title, text, action) {
 export function renderHasil({ subId, session }) {
   const s = store.get();
   const sub = s.submissions.find((x) => x.id === subId) || null;
-  if (!sub) return centeredCard('Hasil tidak ditemukan', 'Tautan hasil tidak valid atau sudah dihapus.', h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali ke portal'));
+  const notOwner = sub && session?.role === 'siswa' && String(sub.nis) !== String(session.nis);
+  if (!sub || notOwner) return centeredCard('Hasil tidak ditemukan', 'Tautan hasil tidak valid atau bukan milik akun ini.', h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali ke portal'));
 
   const exam = store.examById(sub.examId);
   if (!exam) return centeredCard('Ujian tidak ditemukan', 'Data ujian sudah dihapus.', h('a', { class: 'btn primary', href: '#/siswa' }, 'Kembali'));
 
   const lulus = sub.score >= exam.kkm;
   const essays = exam.questions.filter((q) => q.type === 'essay');
-  // Esai dianggap menunggu penilaian hanya bila dijawab tetapi belum diberi skor.
-  const pending = essays.some((q) => essayText(sub.answers[q.id]).trim() && !sub.graded?.[q.id]);
+  // Esai dianggap menunggu penilaian bila submission belum dinilai guru dan
+  // memang ada jawaban esai yang perlu diperiksa (nilai 0 bukan berarti belum dinilai).
+  const pending = sub.status !== 'graded' && essays.some((q) => essayText(sub.answers[q.id]).trim());
 
   return h('div', { class: 'shell' },
     h('aside', { class: 'side' }, h('div', { class: 'brand' },
@@ -1036,21 +1089,28 @@ export function renderPortalSiswa({ navigate, session }) {
 
   const examItem = (e) => {
     const done = store.submissionOf(e.id, st.nis);
+    const used = store.attemptsUsed(e.id, st.nis);
+    const max = e.maxAttempts || 1;
+    const remaining = Math.max(0, max - used);
     const token = h('input', { placeholder: 'Token dari guru', class: 'mono', style: 'text-transform:uppercase', maxlength: '12' });
-    const action = done
+    const startBtn = (label) => h('button', {
+      class: 'btn small primary', type: 'button',
+      onclick: () => {
+        const val = token.value.trim().toUpperCase();
+        if (val !== e.token) { toast('Token ujian tidak sesuai.', 'bad'); return; }
+        sessionStorage.setItem('nsb.tok.' + e.id, val);
+        navigate('#/ujian/' + e.id);
+      },
+    }, label);
+
+    const action = remaining > 0
       ? h('div', { style: 'margin-top:8px' },
-        h('span', { class: 'chip ok' }, `Selesai · nilai ${nfmt(done.score)}`),
-        h('a', { class: 'btn small ghost', href: '#/hasil/' + done.id, style: 'margin-left:6px' }, 'Lihat'))
-      : h('div', { class: 'row', style: 'margin-top:8px;gap:6px' }, token,
-        h('button', {
-          class: 'btn small primary', type: 'button',
-          onclick: () => {
-            const val = token.value.trim().toUpperCase();
-            if (val !== e.token) { toast('Token ujian tidak sesuai.', 'bad'); return; }
-            sessionStorage.setItem('nsb.tok.' + e.id, val);
-            navigate('#/ujian/' + e.id);
-          },
-        }, 'Mulai'));
+        done ? h('div', { class: 'small muted', style: 'margin-bottom:6px' },
+          `Nilai terakhir ${nfmt(done.score)} · sisa percobaan ${remaining} dari ${max}`) : null,
+        h('div', { class: 'row', style: 'gap:6px' }, token, startBtn(done ? `Coba lagi (${used + 1}/${max})` : 'Mulai')))
+      : h('div', { style: 'margin-top:8px' },
+        h('span', { class: 'chip ok' }, `Selesai · nilai ${nfmt(done?.score)}`),
+        h('a', { class: 'btn small ghost', href: '#/hasil/' + (done?.id || ''), style: 'margin-left:6px' }, 'Lihat'));
     return h('div', { style: 'border:1px solid var(--line);border-radius:10px;padding:10px 12px' },
       h('div', { style: 'font-weight:600' }, e.title),
       h('div', { class: 'small muted' }, `${e.questions.length} soal · ${e.duration} menit · KKM ${e.kkm}`),
@@ -1108,6 +1168,7 @@ export function renderPortalSiswa({ navigate, session }) {
         h('button', { class: 'btn small ghost', type: 'button', onclick: logout }, icon('logout'), 'Keluar'))),
     h('div', { class: 'content' },
       h('div', { class: 'stack' },
+        deviceNote('Nilai, absensi, dan ujian pada portal ini dibaca dari data di perangkat ini. Ujian kelas sebaiknya dikerjakan bergiliran di perangkat guru.'),
         statRow,
         h('div', { class: 'grid split' }, gradeCard, examCard),
         histCard)));
@@ -1213,6 +1274,7 @@ export function renderKepsek({ navigate }) {
         h('button', { class: 'btn small', type: 'button', onclick: () => printHTML('Laporan Monitoring', printKepsek()) }, icon('print'), 'Cetak laporan'))),
     h('div', { class: 'content' },
       h('div', { class: 'stack' },
+        deviceNote('Halaman ini menampilkan salinan data yang tersimpan di perangkat ini; perubahan dari perangkat guru baru terlihat setelah data diimpor.'),
         h('section', { class: 'hero' },
           h('div', { class: 'eyebrow' }, `${s.school.name} · ${s.school.year}`),
           h('h1', { style: 'font-size:1.5rem;margin-top:6px' }, 'Ringkasan pembelajaran'),
